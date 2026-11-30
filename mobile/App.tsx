@@ -3,7 +3,7 @@ import * as Location from 'expo-location';
 import { type SQLiteDatabase } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { HouseEditor } from './src/HouseEditor';
 import { listHouses, openHouseDatabase, saveHouse, type House, type HouseDetails } from './src/houses';
@@ -154,10 +154,12 @@ function Reflo({ db, houses: savedHouses }: Project) {
             <Text style={styles.actionText}>Basemap unavailable · Retry</Text>
           </Pressable>
         ) : null}
-        <View style={styles.mapActions}>
-          {locationMessage ? (
+        <View pointerEvents="box-none" style={styles.mapActions}>
+          {locating || locationMessage ? (
             <View style={styles.locationNotice}>
-              <Text accessibilityLiveRegion="polite" style={styles.actionText}>{locationMessage}</Text>
+              <Text accessibilityLiveRegion="polite" style={styles.actionText}>
+                {locating ? 'Finding location…' : locationMessage}
+              </Text>
               {offerSettings ? (
                 <Pressable accessibilityRole="button" style={styles.settings} onPress={() => {
                   void Linking.openSettings().catch(() => {
@@ -170,24 +172,22 @@ function Reflo({ db, houses: savedHouses }: Project) {
             </View>
           ) : null}
           {adding ? <Text style={styles.hint}>Tap the map to place a house.</Text> : null}
-          <View style={styles.mapButtons}>
-            <Pressable accessibilityRole="button" style={styles.primary} onPress={() => setAdding(!adding)}>
-              <Text style={styles.primaryText}>{adding ? 'Cancel' : '+ Drop a pin'}</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="My location"
-              accessibilityState={{ disabled: locating, busy: locating }} disabled={locating}
-              style={styles.locationButton} onPress={findMyLocation}>
-              {locating ? <ActivityIndicator size="small" color="#164c8d" /> : null}
-              <Text accessibilityLiveRegion="polite" style={styles.actionText}>
-                {locating ? 'Finding location…' : 'My location'}
-              </Text>
-            </Pressable>
-          </View>
+          <Pressable accessibilityRole="button" style={styles.primary} onPress={() => setAdding(!adding)}>
+            <Text style={styles.primaryText}>{adding ? 'Cancel' : '+ Drop a pin'}</Text>
+          </Pressable>
         </View>
+        <Pressable accessibilityRole="button" accessibilityLabel="My location"
+          accessibilityState={{ disabled: locating, busy: locating }} disabled={locating}
+          style={styles.locationButton} onPress={findMyLocation}>
+          {locating ? <ActivityIndicator size="small" color="#164c8d" /> : (
+            <Image accessible={false} source={require('./assets/my-location.png')} style={styles.locationIcon} />
+          )}
+        </Pressable>
       </View>
       <View style={styles.listPanel}>
         <Text accessibilityRole="header" style={styles.listTitle}>Saved houses</Text>
         <FlatList
+          style={styles.houseList}
           data={houses}
           keyExtractor={(house) => String(house.id)}
           ListEmptyComponent={<Text style={styles.secondary}>Drop a pin or press and hold on the map to save a house.</Text>}
@@ -273,9 +273,12 @@ const styles = StyleSheet.create({
   actionText: { color: '#23493b', fontWeight: '700' },
   mapPanel: { flex: 3, backgroundColor: '#dce5dc' },
   notice: { position: 'absolute', top: 44, alignSelf: 'center', padding: 10, backgroundColor: '#fff', borderRadius: 8 },
-  mapActions: { position: 'absolute', left: 14, bottom: 18, alignItems: 'flex-start', gap: 6 },
-  mapButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  locationButton: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 12, borderRadius: 12, backgroundColor: '#fff' },
+  mapActions: { position: 'absolute', left: 14, right: 76, bottom: 36, alignItems: 'flex-start', gap: 6 },
+  locationButton: {
+    position: 'absolute', right: 14, bottom: 36, width: 48, height: 48, borderRadius: 24,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', elevation: 2,
+  },
+  locationIcon: { width: 24, height: 24, tintColor: '#23493b' },
   locationNotice: { maxWidth: 260, padding: 10, borderRadius: 8, backgroundColor: '#fff' },
   settings: { alignSelf: 'flex-start', paddingVertical: 10 },
   locationMarker: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#255fc655', alignItems: 'center', justifyContent: 'center' },
@@ -285,10 +288,11 @@ const styles = StyleSheet.create({
   primaryText: { color: '#fff', fontSize: 15, fontWeight: '700' },
   marker: { width: 27, height: 27, borderRadius: 14, borderWidth: 3, borderColor: '#fff', backgroundColor: '#1b543e', alignItems: 'center', justifyContent: 'center' },
   markerDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#fff' },
-  listPanel: { flex: 2, paddingHorizontal: 20, paddingTop: 12 },
-  listTitle: { color: '#17392d', fontSize: 22, fontWeight: '800', marginBottom: 8 },
+  listPanel: { flex: 1, minHeight: 0, paddingHorizontal: 20, paddingTop: 8 },
+  listTitle: { color: '#17392d', fontSize: 18, fontWeight: '800', marginBottom: 4 },
+  houseList: { flex: 1 },
   secondary: { color: '#475951', fontSize: 14 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomColor: '#d8e0d8', borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 11 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, borderBottomColor: '#d8e0d8', borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 6 },
   rowText: { flex: 1, gap: 2 },
   houseName: { color: '#17392d', fontSize: 17, fontWeight: '700' },
   chevron: { color: '#1b543e', fontSize: 26 },
