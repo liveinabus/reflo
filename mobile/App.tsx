@@ -261,7 +261,8 @@ const styles = StyleSheet.create({
   brand: { color: '#17392d', fontSize: 32, fontWeight: '800' },
   housesLabel: { color: '#17392d', fontSize: 18, fontWeight: '800' },
   actionText: { color: '#23493b', fontWeight: '700' },
-  mapPanel: { flex: 3, backgroundColor: '#dce5dc' },
+  // MapLibre's Android marker views can draw outside the native map view.
+  mapPanel: { flex: 3, backgroundColor: '#dce5dc', overflow: 'hidden' },
   notice: { position: 'absolute', top: 44, alignSelf: 'center', padding: 10, backgroundColor: '#fff', borderRadius: 8 },
   mapActions: { position: 'absolute', left: 14, right: 76, bottom: 36, alignItems: 'flex-start', gap: 6 },
   locationButton: {
