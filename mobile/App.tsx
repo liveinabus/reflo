@@ -7,6 +7,7 @@ import { ActivityIndicator, FlatList, Image, Linking, Pressable, StyleSheet, Tex
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { HouseEditor } from './src/HouseEditor';
 import { listHouses, openHouseDatabase, saveHouse, type House, type HouseDetails } from './src/houses';
+import { acquireLocationFix, isLowConfidence } from './src/locationFix';
 
 const mapStyleUrl = process.env.EXPO_PUBLIC_MAP_STYLE_URL?.trim()
   || 'https://tiles.openfreemap.org/styles/liberty';
@@ -86,14 +87,18 @@ function Reflo({ db, houses: savedHouses }: Project) {
       }
 
       const approximate = permission.android?.accuracy === 'coarse';
-      const { coords } = await Location.getCurrentPositionAsync({
-        accuracy: approximate ? Location.Accuracy.Balanced : Location.Accuracy.High,
-        mayShowUserSettingsDialog: false,
-      });
+      const fix = await acquireLocationFix(approximate);
+      if (!fix) {
+        setLocationMessage('No fresh location found. Move to a clearer spot and tap My location to retry.');
+        return;
+      }
+
+      const { coords } = fix;
+      const lowConfidence = isLowConfidence(fix);
       const coordinate: LngLat = [coords.longitude, coords.latitude];
       setPosition(coordinate);
-      setLocationMessage(approximate ? 'Approximate location' : '');
-      camera.current?.easeTo({ center: coordinate, zoom: approximate ? 12 : 15, duration: 400 });
+      setLocationMessage(approximate ? 'Approximate location' : lowConfidence ? 'Low-confidence location' : '');
+      camera.current?.easeTo({ center: coordinate, zoom: approximate || lowConfidence ? 12 : 15, duration: 400 });
     } catch {
       setLocationMessage('Could not get a location. Try again when you have a clearer view of the sky.');
     } finally {
