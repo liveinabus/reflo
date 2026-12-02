@@ -1,13 +1,13 @@
 import { Camera, Map, Marker, ViewAnnotation, type CameraRef, type LngLat } from '@maplibre/maplibre-react-native';
 import * as Location from 'expo-location';
+import { Link } from 'expo-router';
 import { type SQLiteDatabase } from 'expo-sqlite';
-import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { HouseEditor } from './src/HouseEditor';
-import { listHouses, openHouseDatabase, saveHouse, type House, type HouseDetails } from './src/houses';
-import { acquireLocationFix, isLowConfidence } from './src/locationFix';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { HouseEditor } from '../HouseEditor';
+import { listHouses, openHouseDatabase, saveHouse, type House, type HouseDetails } from '../houses';
+import { acquireLocationFix, isLowConfidence } from '../locationFix';
 
 const mapStyleUrl = process.env.EXPO_PUBLIC_MAP_STYLE_URL?.trim()
   || 'https://tiles.openfreemap.org/styles/liberty';
@@ -111,7 +111,14 @@ function Reflo({ db, houses: savedHouses }: Project) {
     <>
       <View style={styles.header}>
         <Text accessibilityRole="header" style={styles.brand}>Reflo</Text>
-        <Text accessibilityRole="header" style={styles.housesLabel}>Houses</Text>
+        <View style={styles.headerActions}>
+          <Text accessibilityRole="header" style={styles.housesLabel}>Houses</Text>
+          <Link href="/settings" asChild>
+            <Pressable accessibilityRole="button" style={styles.settingsButton}>
+              <Text style={styles.actionText}>Settings</Text>
+            </Pressable>
+          </Link>
+        </View>
       </View>
       <View style={styles.mapPanel}>
         <Map
@@ -176,7 +183,7 @@ function Reflo({ db, houses: savedHouses }: Project) {
           accessibilityState={{ disabled: locating, busy: locating }} disabled={locating}
           style={styles.locationButton} onPress={findMyLocation}>
           {locating ? <ActivityIndicator size="small" color="#164c8d" /> : (
-            <Image accessible={false} source={require('./assets/my-location.png')} style={styles.locationIcon} />
+            <Image accessible={false} source={require('../../assets/my-location.png')} style={styles.locationIcon} />
           )}
         </Pressable>
       </View>
@@ -219,7 +226,7 @@ function loadProject() {
   return projectPromise;
 }
 
-export default function App() {
+export default function MapScreen() {
   const [project, setProject] = useState<Project>();
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -237,34 +244,33 @@ export default function App() {
   }, [attempt]);
 
   return (
-    <SafeAreaProvider>
-      <SafeAreaView style={styles.screen}>
-        <StatusBar style="dark" />
-        {project ? <Reflo {...project} /> : (
-          <View style={styles.center}>
-            {loadFailed ? (
-              <>
-                <Text style={styles.secondary}>Could not open saved houses.</Text>
-                <Pressable accessibilityRole="button" style={styles.primary} onPress={() => {
-                  setLoadFailed(false);
-                  setAttempt(attempt + 1);
-                }}>
-                  <Text style={styles.primaryText}>Retry</Text>
-                </Pressable>
-              </>
-            ) : <ActivityIndicator accessibilityLabel="Loading saved houses" color="#1b543e" />}
-          </View>
-        )}
-      </SafeAreaView>
-    </SafeAreaProvider>
+    <SafeAreaView style={styles.screen}>
+      {project ? <Reflo {...project} /> : (
+        <View style={styles.center}>
+          {loadFailed ? (
+            <>
+              <Text style={styles.secondary}>Could not open saved houses.</Text>
+              <Pressable accessibilityRole="button" style={styles.primary} onPress={() => {
+                setLoadFailed(false);
+                setAttempt(attempt + 1);
+              }}>
+                <Text style={styles.primaryText}>Retry</Text>
+              </Pressable>
+            </>
+          ) : <ActivityIndicator accessibilityLabel="Loading saved houses" color="#1b543e" />}
+        </View>
+      )}
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#f8f7f2' },
-  header: { paddingHorizontal: 20, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  header: { paddingHorizontal: 20, paddingVertical: 8, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  headerActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 14 },
   brand: { color: '#17392d', fontSize: 32, fontWeight: '800' },
   housesLabel: { color: '#17392d', fontSize: 18, fontWeight: '800' },
+  settingsButton: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#e5ede5' },
   actionText: { color: '#23493b', fontWeight: '700' },
   mapPanel: { flex: 3, backgroundColor: '#dce5dc' },
   // Clip Android's native marker views before they can draw over adjacent panels.
