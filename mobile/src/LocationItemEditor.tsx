@@ -3,19 +3,22 @@ import {
   KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import type { House, HouseDetails } from './houses';
+import type { LocationItem, LocationItemDetails } from './locationItems';
+import { parseIntegerCriterion, type LocationList } from './locationLists';
 
 type Props = {
-  house?: House;
+  list: LocationList;
+  item?: LocationItem;
   onClose: () => void;
-  onSave: (details: HouseDetails) => Promise<void>;
+  onSave: (details: LocationItemDetails) => Promise<void>;
 };
 
-export function HouseEditor({ house, onClose, onSave }: Props) {
-  const [name, setName] = useState(house?.name ?? '');
-  const [url, setUrl] = useState(house?.listingUrl ?? '');
-  const [notes, setNotes] = useState(house?.notes ?? '');
-  const [score, setScore] = useState(house?.accessScore?.toString() ?? '');
+export function LocationItemEditor({ list, item, onClose, onSave }: Props) {
+  const [name, setName] = useState(item?.name ?? '');
+  const [url, setUrl] = useState(item?.listingUrl ?? '');
+  const [notes, setNotes] = useState(item?.notes ?? '');
+  const [inputs, setInputs] = useState<Record<string, string>>({});
+  const nameLabel = `${list.itemLabel[0].toUpperCase()}${list.itemLabel.slice(1)} name`;
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const savePending = useRef(false);
@@ -24,9 +27,8 @@ export function HouseEditor({ house, onClose, onSave }: Props) {
     if (savePending.current) return;
     const trimmedName = name.trim();
     const listingUrl = url.trim();
-    const scoreText = score.trim();
     if (!trimmedName) {
-      setError('Enter a house name.');
+      setError(`Enter a name for this ${list.itemLabel}.`);
       return;
     }
     if (listingUrl) {
@@ -40,9 +42,19 @@ export function HouseEditor({ house, onClose, onSave }: Props) {
         return;
       }
     }
-    if (scoreText && !/^(?:[0-9]|10)$/.test(scoreText)) {
-      setError('Use a whole number from 0 to 10, or leave the score blank.');
-      return;
+    const criteria = { ...item?.criteria };
+    for (const definition of list.criteria) {
+      switch (definition.type) {
+        case 'bounded-integer': {
+          const value = parseIntegerCriterion(definition, inputFor(definition.key));
+          if (value === undefined) {
+            setError(`${definition.label} must be a whole number from ${definition.min} to ${definition.max}, or blank.`);
+            return;
+          }
+          criteria[definition.key] = value;
+          break;
+        }
+      }
     }
 
     savePending.current = true;
@@ -53,10 +65,10 @@ export function HouseEditor({ house, onClose, onSave }: Props) {
         name: trimmedName,
         listingUrl: listingUrl || null,
         notes,
-        accessScore: scoreText === '' ? null : Number(scoreText),
+        criteria,
       });
     } catch {
-      setError('Could not save this house. Try again.');
+      setError(`Could not save this ${list.itemLabel}. Try again.`);
     } finally {
       savePending.current = false;
       setSaving(false);
@@ -67,31 +79,48 @@ export function HouseEditor({ house, onClose, onSave }: Props) {
     if (!savePending.current) onClose();
   }
 
+  function inputFor(key: string) {
+    return inputs[key] ?? item?.criteria[key]?.toString() ?? '';
+  }
+
   return (
     <Modal animationType="slide" onRequestClose={close}>
       <SafeAreaView style={styles.screen}>
         <KeyboardAvoidingView style={styles.screen}>
           <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
-            <Text accessibilityRole="header" style={styles.title}>{house ? 'Edit house' : 'New house'}</Text>
-            <Text style={styles.label}>House name</Text>
-            <TextInput accessibilityLabel="House name" style={styles.input} value={name} onChangeText={setName} editable={!saving} />
+            <Text accessibilityRole="header" style={styles.title}>{item ? 'Edit' : 'New'} {list.itemLabel}</Text>
+            <Text style={styles.label}>{nameLabel}</Text>
+            <TextInput accessibilityLabel={nameLabel} style={styles.input} value={name} onChangeText={setName} editable={!saving} />
             <Text style={styles.label}>Listing URL (optional)</Text>
             <TextInput accessibilityLabel="Listing URL" style={styles.input} value={url} onChangeText={setUrl}
               keyboardType="url" autoCapitalize="none" autoCorrect={false} editable={!saving} />
             <Text style={styles.label}>Notes</Text>
             <TextInput accessibilityLabel="Notes" style={[styles.input, styles.notes]} value={notes}
               onChangeText={setNotes} multiline editable={!saving} />
-            <Text style={styles.label}>Access-road score</Text>
-            <Text style={styles.help}>0 means no access road. Leave blank if unknown.</Text>
-            <TextInput accessibilityLabel="Access-road score" style={styles.input} value={score}
-              onChangeText={setScore} keyboardType="number-pad" editable={!saving} />
+            {list.criteria.map((definition) => {
+              switch (definition.type) {
+                case 'bounded-integer':
+                  return (
+                    <View key={definition.key} style={styles.criterion}>
+                      <Text style={styles.label}>{definition.label}</Text>
+                      <Text style={styles.help}>
+                        {definition.help ?? `${definition.min} to ${definition.max}. Leave blank if unknown.`}
+                      </Text>
+                      <TextInput accessibilityLabel={definition.label} style={styles.input}
+                        value={inputFor(definition.key)} editable={!saving}
+                        keyboardType={definition.min < 0 ? 'default' : 'number-pad'}
+                        onChangeText={(text) => setInputs((current) => ({ ...current, [definition.key]: text }))} />
+                    </View>
+                  );
+              }
+            })}
             {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
             <View style={styles.actions}>
               <Pressable accessibilityRole="button" disabled={saving} onPress={close} style={styles.cancel}>
                 <Text style={styles.label}>Cancel</Text>
               </Pressable>
               <Pressable accessibilityRole="button" disabled={saving} onPress={submit} style={styles.save}>
-                <Text style={styles.saveText}>{saving ? 'Saving…' : 'Save house'}</Text>
+                <Text style={styles.saveText}>{saving ? 'Saving…' : `Save ${list.itemLabel}`}</Text>
               </Pressable>
             </View>
           </ScrollView>
@@ -109,6 +138,7 @@ const styles = StyleSheet.create({
   input: { backgroundColor: '#fff', borderColor: '#c3cec6', borderWidth: 1, borderRadius: 10, padding: 12, color: '#172c24', fontSize: 16, marginBottom: 9 },
   notes: { minHeight: 100, textAlignVertical: 'top' },
   help: { color: '#475951' },
+  criterion: { gap: 9 },
   error: { color: '#a12525' },
   actions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 14 },
   cancel: { padding: 14 },
