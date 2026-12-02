@@ -5,8 +5,9 @@ import { type SQLiteDatabase } from 'expo-sqlite';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { HouseEditor } from '../HouseEditor';
-import { listHouses, openHouseDatabase, saveHouse, type House, type HouseDetails } from '../houses';
+import { LocationItemEditor } from '../LocationItemEditor';
+import { listLocationItems, openLocationDatabase, saveLocationItem, type LocationItem, type LocationItemDetails } from '../locationItems';
+import { formatCriterion, housesList, type LocationList } from '../locationLists';
 import { acquireLocationFix, isLowConfidence } from '../locationFix';
 
 const mapStyleUrl = process.env.EXPO_PUBLIC_MAP_STYLE_URL?.trim()
@@ -18,11 +19,11 @@ const emptyMapStyle = {
 };
 const defaultCenter: LngLat = [5.1214, 52.0907];
 
-type Editor = { coordinate: LngLat; house?: House };
-type Project = { db: SQLiteDatabase; houses: House[] };
+type Editor = { coordinate: LngLat; item?: LocationItem };
+type Project = { db: SQLiteDatabase; items: LocationItem[]; list: LocationList };
 
-function Reflo({ db, houses: savedHouses }: Project) {
-  const [houses, setHouses] = useState(savedHouses);
+function Reflo({ db, list, items: savedItems }: Project) {
+  const [items, setItems] = useState(savedItems);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [adding, setAdding] = useState(false);
   const [basemapUnavailable, setBasemapUnavailable] = useState(false);
@@ -33,31 +34,31 @@ function Reflo({ db, houses: savedHouses }: Project) {
   const locationPending = useRef(false);
   const camera = useRef<CameraRef>(null);
   const [initialView] = useState(() => {
-    const house = savedHouses[0];
-    return house
-      ? { center: [house.longitude, house.latitude] as LngLat, zoom: 15 }
+    const item = savedItems[0];
+    return item
+      ? { center: [item.longitude, item.latitude] as LngLat, zoom: 15 }
       : { center: defaultCenter, zoom: 12 };
   });
 
-  function addHouse(coordinate: LngLat) {
+  function addItem(coordinate: LngLat) {
     setAdding(false);
     setEditor({ coordinate });
   }
 
-  function editHouse(house: House) {
-    const coordinate: LngLat = [house.longitude, house.latitude];
+  function editItem(item: LocationItem) {
+    const coordinate: LngLat = [item.longitude, item.latitude];
     setAdding(false);
     camera.current?.easeTo({ center: coordinate, zoom: 15, duration: 250 });
-    setEditor({ coordinate, house });
+    setEditor({ coordinate, item });
   }
 
-  async function save(details: HouseDetails) {
+  async function save(details: LocationItemDetails) {
     if (!editor) return;
     const [longitude, latitude] = editor.coordinate;
-    const house = await saveHouse(db, { longitude, latitude }, details, editor.house?.id);
-    setHouses((current) => editor.house
-      ? current.map((existing) => existing.id === house.id ? house : existing)
-      : [house, ...current]);
+    const item = await saveLocationItem(db, list, { longitude, latitude }, details, editor.item?.id);
+    setItems((current) => editor.item
+      ? current.map((existing) => existing.id === item.id ? item : existing)
+      : [item, ...current]);
     setEditor(null);
   }
 
@@ -112,7 +113,7 @@ function Reflo({ db, houses: savedHouses }: Project) {
       <View style={styles.header}>
         <Text accessibilityRole="header" style={styles.brand}>Reflo</Text>
         <View style={styles.headerActions}>
-          <Text accessibilityRole="header" style={styles.housesLabel}>Houses</Text>
+          <Text accessibilityRole="header" style={styles.housesLabel}>{list.label}</Text>
           <Link href="/settings" asChild>
             <Pressable accessibilityRole="button" style={styles.settingsButton}>
               <Text style={styles.actionText}>Settings</Text>
@@ -127,9 +128,9 @@ function Reflo({ db, houses: savedHouses }: Project) {
           attribution
           androidView="texture"
           onDidFailLoadingMap={() => setBasemapUnavailable(true)}
-          onLongPress={({ nativeEvent }) => addHouse(nativeEvent.lngLat)}
+          onLongPress={({ nativeEvent }) => addItem(nativeEvent.lngLat)}
           onPress={({ nativeEvent }) => {
-            if (adding) addHouse(nativeEvent.lngLat);
+            if (adding) addItem(nativeEvent.lngLat);
           }}
         >
           <Camera ref={camera} initialViewState={initialView} />
@@ -140,13 +141,13 @@ function Reflo({ db, houses: savedHouses }: Project) {
               </View>
             </ViewAnnotation>
           ) : null}
-          {houses.map((house) => (
+          {items.map((item) => (
             <Marker
-              key={house.id}
-              lngLat={[house.longitude, house.latitude]}
-              accessibilityLabel={house.name}
+              key={item.id}
+              lngLat={[item.longitude, item.latitude]}
+              accessibilityLabel={item.name}
               accessibilityRole="button"
-              onPress={() => editHouse(house)}
+              onPress={() => editItem(item)}
             >
               <View style={styles.marker}><View style={styles.markerDot} /></View>
             </Marker>
@@ -174,7 +175,7 @@ function Reflo({ db, houses: savedHouses }: Project) {
               ) : null}
             </View>
           ) : null}
-          {adding ? <Text style={styles.hint}>Tap the map to place a house.</Text> : null}
+          {adding ? <Text style={styles.hint}>Tap the map to place a {list.itemLabel}.</Text> : null}
           <Pressable accessibilityRole="button" style={styles.primary} onPress={() => setAdding(!adding)}>
             <Text style={styles.primaryText}>{adding ? 'Cancel' : '+ Drop a pin'}</Text>
           </Pressable>
@@ -189,25 +190,26 @@ function Reflo({ db, houses: savedHouses }: Project) {
       </View>
       <View style={styles.listPanel}>
         <FlatList
-          style={styles.houseList}
-          data={houses}
-          keyExtractor={(house) => String(house.id)}
-          ListEmptyComponent={<Text style={styles.secondary}>Drop a pin or press and hold on the map to save a house.</Text>}
+          style={styles.itemList}
+          data={items}
+          keyExtractor={(item) => String(item.id)}
+          ListEmptyComponent={<Text style={styles.secondary}>Drop a pin or press and hold on the map to save a {list.itemLabel}.</Text>}
           renderItem={({ item }) => (
-            <Pressable accessibilityRole="button" style={styles.row} onPress={() => editHouse(item)}>
+            <Pressable accessibilityRole="button" style={styles.row} onPress={() => editItem(item)}>
               <View style={styles.rowText}>
-                <Text style={styles.houseName}>{item.name}</Text>
-                <Text style={styles.secondary}>
-                  {item.accessScore === null ? 'Access road unknown' : item.accessScore === 0
-                    ? '0/10 · No access road' : `Access road · ${item.accessScore}/10`}
-                </Text>
+                <Text style={styles.itemName}>{item.name}</Text>
+                {list.criteria.map((definition) => (
+                  <Text key={definition.key} style={styles.secondary}>
+                    {formatCriterion(definition, item.criteria[definition.key])}
+                  </Text>
+                ))}
               </View>
               <Text style={styles.chevron}>›</Text>
             </Pressable>
           )}
         />
       </View>
-      {editor ? <HouseEditor house={editor.house} onClose={() => setEditor(null)} onSave={save} /> : null}
+      {editor ? <LocationItemEditor list={list} item={editor.item} onClose={() => setEditor(null)} onSave={save} /> : null}
     </>
   );
 }
@@ -215,9 +217,9 @@ function Reflo({ db, houses: savedHouses }: Project) {
 let projectPromise: Promise<Project> | undefined;
 function loadProject() {
   projectPromise ??= (async () => {
-    const db = await openHouseDatabase();
+    const db = await openLocationDatabase();
     try {
-      return { db, houses: await listHouses(db) };
+      return { db, list: housesList, items: await listLocationItems(db, housesList.id) };
     } catch (error) {
       await db.closeAsync();
       throw error;
@@ -249,7 +251,7 @@ export default function MapScreen() {
         <View style={styles.center}>
           {loadFailed ? (
             <>
-              <Text style={styles.secondary}>Could not open saved houses.</Text>
+              <Text style={styles.secondary}>Could not open saved locations.</Text>
               <Pressable accessibilityRole="button" style={styles.primary} onPress={() => {
                 setLoadFailed(false);
                 setAttempt(attempt + 1);
@@ -257,7 +259,7 @@ export default function MapScreen() {
                 <Text style={styles.primaryText}>Retry</Text>
               </Pressable>
             </>
-          ) : <ActivityIndicator accessibilityLabel="Loading saved houses" color="#1b543e" />}
+          ) : <ActivityIndicator accessibilityLabel="Loading saved locations" color="#1b543e" />}
         </View>
       )}
     </SafeAreaView>
@@ -292,11 +294,11 @@ const styles = StyleSheet.create({
   marker: { width: 27, height: 27, borderRadius: 14, borderWidth: 3, borderColor: '#fff', backgroundColor: '#1b543e', alignItems: 'center', justifyContent: 'center' },
   markerDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#fff' },
   listPanel: { flex: 1, minHeight: 0, paddingHorizontal: 20, paddingTop: 8 },
-  houseList: { flex: 1 },
+  itemList: { flex: 1 },
   secondary: { color: '#475951', fontSize: 14 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, borderBottomColor: '#d8e0d8', borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 6 },
   rowText: { flex: 1, gap: 2 },
-  houseName: { color: '#17392d', fontSize: 17, fontWeight: '700' },
+  itemName: { color: '#17392d', fontSize: 17, fontWeight: '700' },
   chevron: { color: '#1b543e', fontSize: 26 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
 });
