@@ -3,11 +3,11 @@ import * as Location from 'expo-location';
 import { Link } from 'expo-router';
 import { type SQLiteDatabase } from 'expo-sqlite';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LocationItemEditor } from '../LocationItemEditor';
 import { listLocationItems, openLocationDatabase, saveLocationItem, type LocationItem, type LocationItemDetails } from '../locationItems';
-import { formatCriterion, housesList, type LocationList } from '../locationLists';
+import { formatCriterion, getChoiceOption, housesList, visitStatusCriterion, type LocationList } from '../locationLists';
 import { acquireLocationFix, isLowConfidence } from '../locationFix';
 
 const mapStyleUrl = process.env.EXPO_PUBLIC_MAP_STYLE_URL?.trim()
@@ -21,9 +21,15 @@ const defaultCenter: LngLat = [5.1214, 52.0907];
 
 type Editor = { coordinate: LngLat; item?: LocationItem };
 type Project = { db: SQLiteDatabase; items: LocationItem[]; list: LocationList };
+const visitStatusFilters = [{ id: 'all', label: 'All' }, { id: 'unset', label: 'Unset' }, ...visitStatusCriterion.options];
 
 function Reflo({ db, list, items: savedItems }: Project) {
   const [items, setItems] = useState(savedItems);
+  const [visitStatusFilter, setVisitStatusFilter] = useState('all');
+  const visibleItems = visitStatusFilter === 'all' ? items : items.filter((item) => {
+    const option = getChoiceOption(visitStatusCriterion, item.criteria[visitStatusCriterion.key]);
+    return (option?.id ?? 'unset') === visitStatusFilter;
+  });
   const [editor, setEditor] = useState<Editor | null>(null);
   const [adding, setAdding] = useState(false);
   const [basemapUnavailable, setBasemapUnavailable] = useState(false);
@@ -149,7 +155,7 @@ function Reflo({ db, list, items: savedItems }: Project) {
               }} />
             </LayerAnnotation>
           ) : null}
-          {items.map((item) => (
+          {visibleItems.map((item) => (
             <Marker
               key={item.id}
               lngLat={[item.longitude, item.latitude]}
@@ -196,12 +202,26 @@ function Reflo({ db, list, items: savedItems }: Project) {
           )}
         </Pressable>
       </View>
+      <View style={styles.filters}>
+        <Text style={styles.actionText}>{visitStatusCriterion.label}</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterOptions}>
+          {visitStatusFilters.map(({ id, label }) => (
+            <Pressable key={id} accessibilityRole="button" accessibilityState={{ selected: visitStatusFilter === id }}
+              style={[styles.filterButton, visitStatusFilter === id && styles.selectedFilter]}
+              onPress={() => setVisitStatusFilter(id)}>
+              <Text style={[styles.actionText, visitStatusFilter === id && styles.selectedFilterText]}>{label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      </View>
       <View style={styles.listPanel}>
         <FlatList
           style={styles.itemList}
-          data={items}
+          data={visibleItems}
           keyExtractor={(item) => String(item.id)}
-          ListEmptyComponent={<Text style={styles.secondary}>Drop a pin or press and hold on the map to save a {list.itemLabel}.</Text>}
+          ListEmptyComponent={<Text style={styles.secondary}>{visitStatusFilter === 'all'
+            ? `Drop a pin or press and hold on the map to save a ${list.itemLabel}.`
+            : 'No houses match this status. Choose All to see every saved house.'}</Text>}
           renderItem={({ item }) => (
             <Pressable accessibilityRole="button" style={styles.row} onPress={() => editItem(item)}>
               <View style={styles.rowText}>
@@ -299,6 +319,11 @@ const styles = StyleSheet.create({
   primaryText: { color: '#fff', fontSize: 15, fontWeight: '700' },
   marker: { width: 27, height: 27, borderRadius: 14, borderWidth: 3, borderColor: '#fff', backgroundColor: '#1b543e', alignItems: 'center', justifyContent: 'center' },
   markerDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#fff' },
+  filters: { paddingHorizontal: 20, paddingTop: 8, gap: 4 },
+  filterOptions: { gap: 8 },
+  filterButton: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#e5ede5' },
+  selectedFilter: { backgroundColor: '#1b543e' },
+  selectedFilterText: { color: '#fff' },
   listPanel: { flex: 1, minHeight: 0, paddingHorizontal: 20, paddingTop: 8 },
   itemList: { flex: 1 },
   secondary: { color: '#475951', fontSize: 14 },
