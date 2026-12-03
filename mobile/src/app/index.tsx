@@ -1,4 +1,4 @@
-import { Camera, Map, Marker, ViewAnnotation, type CameraRef, type LngLat } from '@maplibre/maplibre-react-native';
+import { Camera, Layer, LayerAnnotation, Map, Marker, type CameraRef, type LngLat } from '@maplibre/maplibre-react-native';
 import * as Location from 'expo-location';
 import { Link } from 'expo-router';
 import { type SQLiteDatabase } from 'expo-sqlite';
@@ -135,11 +135,19 @@ function Reflo({ db, list, items: savedItems }: Project) {
         >
           <Camera ref={camera} initialViewState={initialView} />
           {position ? (
-            <ViewAnnotation id="current-location" lngLat={position}>
-              <View pointerEvents="none" style={styles.locationMarker}>
-                <View style={styles.locationDot} />
-              </View>
-            </ViewAnnotation>
+            <LayerAnnotation id="current-location" lngLat={position}>
+              <Layer id="current-location-halo" type="circle" paint={{
+                'circle-radius': 16,
+                'circle-color': '#255fc6',
+                'circle-opacity': 1 / 3,
+              }} />
+              <Layer id="current-location-dot" type="circle" paint={{
+                'circle-radius': 6,
+                'circle-stroke-width': 2,
+                'circle-stroke-color': '#fff',
+                'circle-color': '#164c8d',
+              }} />
+            </LayerAnnotation>
           ) : null}
           {items.map((item) => (
             <Marker
@@ -286,8 +294,6 @@ const styles = StyleSheet.create({
   locationIcon: { width: 24, height: 24, tintColor: '#23493b' },
   locationNotice: { maxWidth: 260, padding: 10, borderRadius: 8, backgroundColor: '#fff' },
   settings: { alignSelf: 'flex-start', paddingVertical: 10 },
-  locationMarker: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#255fc655', alignItems: 'center', justifyContent: 'center' },
-  locationDot: { width: 16, height: 16, borderRadius: 8, borderWidth: 2, borderColor: '#fff', backgroundColor: '#164c8d' },
   hint: { padding: 9, borderRadius: 8, color: '#17392d', backgroundColor: '#fff' },
   primary: { backgroundColor: '#1b543e', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 16 },
   primaryText: { color: '#fff', fontSize: 15, fontWeight: '700' },
