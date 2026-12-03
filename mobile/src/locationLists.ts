@@ -9,14 +9,34 @@ export type IntegerCriterion = {
   valueLabels?: Readonly<Record<number, string>>;
 };
 
-export type CriterionDefinition = IntegerCriterion;
-export type CriterionValues = Record<string, number | null>;
+export type ChoiceCriterion = {
+  key: string;
+  type: 'choice';
+  label: string;
+  options: readonly { id: string; label: string }[];
+};
+
+export type CriterionDefinition = IntegerCriterion | ChoiceCriterion;
+type CriterionValue = string | number | null;
+export type CriterionValues = Partial<Record<string, CriterionValue>>;
 
 export type LocationList = {
   id: string;
   label: string;
   itemLabel: string;
   criteria: readonly CriterionDefinition[];
+};
+
+export const visitStatusCriterion: ChoiceCriterion = {
+  key: 'visitStatus',
+  type: 'choice',
+  label: 'Visit status',
+  options: [
+    { id: 'shortlisted', label: 'Shortlisted' },
+    { id: 'to-visit', label: 'To visit' },
+    { id: 'visited', label: 'Visited' },
+    { id: 'ruled-out', label: 'Ruled out' },
+  ],
 };
 
 export const housesList: LocationList = {
@@ -32,7 +52,7 @@ export const housesList: LocationList = {
     help: '0 means no access road. Leave blank if unknown.',
     unknownLabel: 'Access road unknown',
     valueLabels: { 0: '0/10 · No access road' },
-  }],
+  }, visitStatusCriterion],
 };
 
 export function parseIntegerCriterion(definition: IntegerCriterion, input: string): number | null | undefined {
@@ -45,7 +65,14 @@ export function parseIntegerCriterion(definition: IntegerCriterion, input: strin
   return value;
 }
 
-export function formatCriterion(definition: CriterionDefinition, value: number | null | undefined) {
-  if (value == null) return definition.unknownLabel ?? `${definition.label} unknown`;
+export function getChoiceOption(definition: ChoiceCriterion, value: CriterionValue | undefined) {
+  return definition.options.find(({ id }) => id === value);
+}
+
+export function formatCriterion(definition: CriterionDefinition, value: CriterionValue | undefined) {
+  if (definition.type === 'choice') {
+    return getChoiceOption(definition, value)?.label ?? `${definition.label} unset`;
+  }
+  if (typeof value !== 'number') return definition.unknownLabel ?? `${definition.label} unknown`;
   return definition.valueLabels?.[value] ?? `${definition.label} · ${value}/${definition.max}`;
 }

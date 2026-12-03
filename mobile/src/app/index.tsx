@@ -3,11 +3,11 @@ import * as Location from 'expo-location';
 import { Link } from 'expo-router';
 import { type SQLiteDatabase } from 'expo-sqlite';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LocationItemEditor } from '../LocationItemEditor';
 import { listLocationItems, openLocationDatabase, saveLocationItem, type LocationItem, type LocationItemDetails } from '../locationItems';
-import { formatCriterion, housesList, type LocationList } from '../locationLists';
+import { formatCriterion, getChoiceOption, housesList, visitStatusCriterion, type LocationList } from '../locationLists';
 import { acquireLocationFix, isLowConfidence } from '../locationFix';
 
 const mapStyleUrl = process.env.EXPO_PUBLIC_MAP_STYLE_URL?.trim()
@@ -21,9 +21,18 @@ const defaultCenter: LngLat = [5.1214, 52.0907];
 
 type Editor = { coordinate: LngLat; item?: LocationItem };
 type Project = { db: SQLiteDatabase; items: LocationItem[]; list: LocationList };
+const visitStatusFilters = [{ id: 'all', label: 'All' }, { id: 'unset', label: 'Unset' }, ...visitStatusCriterion.options];
 
 function Reflo({ db, list, items: savedItems }: Project) {
   const [items, setItems] = useState(savedItems);
+  const [visitStatusFilter, setVisitStatusFilter] = useState('all');
+  const [draftFilter, setDraftFilter] = useState<string | null>(null);
+  const filterActive = visitStatusFilter !== 'all';
+  const dismissFilter = () => setDraftFilter(null);
+  const visibleItems = visitStatusFilter === 'all' ? items : items.filter((item) => {
+    const option = getChoiceOption(visitStatusCriterion, item.criteria[visitStatusCriterion.key]);
+    return (option?.id ?? 'unset') === visitStatusFilter;
+  });
   const [editor, setEditor] = useState<Editor | null>(null);
   const [adding, setAdding] = useState(false);
   const [basemapUnavailable, setBasemapUnavailable] = useState(false);
@@ -149,7 +158,7 @@ function Reflo({ db, list, items: savedItems }: Project) {
               }} />
             </LayerAnnotation>
           ) : null}
-          {items.map((item) => (
+          {visibleItems.map((item) => (
             <Marker
               key={item.id}
               lngLat={[item.longitude, item.latitude]}
@@ -184,24 +193,39 @@ function Reflo({ db, list, items: savedItems }: Project) {
             </View>
           ) : null}
           {adding ? <Text style={styles.hint}>Tap the map to place a {list.itemLabel}.</Text> : null}
-          <Pressable accessibilityRole="button" style={styles.primary} onPress={() => setAdding(!adding)}>
-            <Text style={styles.primaryText}>{adding ? 'Cancel' : '+ Drop a pin'}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={adding ? 'Cancel pin placement' : 'Drop a pin'}
+            style={[styles.roundButton, styles.addButton]} onPress={() => setAdding(!adding)}>
+            <Text accessible={false} style={styles.addIcon}>{adding ? '×' : '+'}</Text>
           </Pressable>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="My location"
-          accessibilityState={{ disabled: locating, busy: locating }} disabled={locating}
-          style={styles.locationButton} onPress={findMyLocation}>
-          {locating ? <ActivityIndicator size="small" color="#164c8d" /> : (
-            <Image accessible={false} source={require('../../assets/my-location.png')} style={styles.locationIcon} />
-          )}
-        </Pressable>
+        <View pointerEvents="box-none" style={styles.mapTools}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Filter"
+            accessibilityState={{ selected: filterActive }}
+            style={[styles.roundButton, filterActive && styles.selectedFilter]}
+            onPress={() => setDraftFilter(visitStatusFilter)}>
+            <View accessible={false} style={styles.filterIcon}>
+              {[20, 14, 8].map((width) => (
+                <View key={width} style={[styles.filterBar, { width }, filterActive && styles.activeFilterBar]} />
+              ))}
+            </View>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="My location"
+            accessibilityState={{ disabled: locating, busy: locating }} disabled={locating}
+            style={styles.roundButton} onPress={findMyLocation}>
+            {locating ? <ActivityIndicator size="small" color="#164c8d" /> : (
+              <Image accessible={false} source={require('../../assets/my-location.png')} style={styles.locationIcon} />
+            )}
+          </Pressable>
+        </View>
       </View>
       <View style={styles.listPanel}>
         <FlatList
           style={styles.itemList}
-          data={items}
+          data={visibleItems}
           keyExtractor={(item) => String(item.id)}
-          ListEmptyComponent={<Text style={styles.secondary}>Drop a pin or press and hold on the map to save a {list.itemLabel}.</Text>}
+          ListEmptyComponent={<Text style={styles.secondary}>{visitStatusFilter === 'all'
+            ? `Drop a pin or press and hold on the map to save a ${list.itemLabel}.`
+            : 'No houses match this status. Choose All to see every saved house.'}</Text>}
           renderItem={({ item }) => (
             <Pressable accessibilityRole="button" style={styles.row} onPress={() => editItem(item)}>
               <View style={styles.rowText}>
@@ -217,6 +241,44 @@ function Reflo({ db, list, items: savedItems }: Project) {
           )}
         />
       </View>
+      {draftFilter !== null ? (
+        <Modal transparent animationType="slide" onRequestClose={dismissFilter}>
+          <SafeAreaView style={styles.sheetOverlay}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Dismiss filter"
+              onPress={dismissFilter} style={StyleSheet.absoluteFill} />
+            <View style={styles.sheet} accessibilityViewIsModal>
+              <View style={styles.sheetHeader}>
+                <Text accessibilityRole="header" style={styles.sheetTitle}>Filter</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Close filter"
+                  style={styles.sheetClose} onPress={dismissFilter}>
+                  <Text style={styles.sheetCloseIcon}>×</Text>
+                </Pressable>
+              </View>
+              <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.filterOptions}>
+                <Text accessibilityRole="header" style={styles.actionText}>{visitStatusCriterion.label}</Text>
+                {visitStatusFilters.map(({ id, label }) => (
+                  <Pressable key={id} accessibilityRole="radio" accessibilityState={{ checked: draftFilter === id }}
+                    style={[styles.filterButton, draftFilter === id && styles.selectedFilter]}
+                    onPress={() => setDraftFilter(id)}>
+                    <Text style={[styles.actionText, draftFilter === id && styles.selectedFilterText]}>{label}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+              <View style={styles.sheetFooter}>
+                <Pressable accessibilityRole="button" disabled={draftFilter === visitStatusFilter}
+                  accessibilityState={{ disabled: draftFilter === visitStatusFilter }}
+                  style={[styles.primary, styles.applyButton, draftFilter === visitStatusFilter && styles.disabledApply]}
+                  onPress={() => {
+                    setVisitStatusFilter(draftFilter);
+                    dismissFilter();
+                  }}>
+                  <Text style={styles.primaryText}>Apply</Text>
+                </Pressable>
+              </View>
+            </View>
+          </SafeAreaView>
+        </Modal>
+      ) : null}
       {editor ? <LocationItemEditor list={list} item={editor.item} onClose={() => setEditor(null)} onSave={save} /> : null}
     </>
   );
@@ -286,11 +348,17 @@ const styles = StyleSheet.create({
   // Clip Android's native marker views before they can draw over adjacent panels.
   mapViewport: { overflow: 'hidden' },
   notice: { position: 'absolute', top: 44, alignSelf: 'center', padding: 10, backgroundColor: '#fff', borderRadius: 8 },
-  mapActions: { position: 'absolute', left: 14, right: 76, bottom: 36, alignItems: 'flex-start', gap: 6 },
-  locationButton: {
-    position: 'absolute', right: 14, bottom: 36, width: 48, height: 48, borderRadius: 24,
+  mapActions: { position: 'absolute', left: 14, right: 126, bottom: 40, alignItems: 'flex-start', gap: 6 },
+  mapTools: { position: 'absolute', right: 14, bottom: 40, flexDirection: 'row', gap: 8 },
+  roundButton: {
+    width: 48, height: 48, borderRadius: 24,
     alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', elevation: 2,
   },
+  addButton: { backgroundColor: '#1b543e' },
+  addIcon: { color: '#fff', fontSize: 28, lineHeight: 32, includeFontPadding: false },
+  filterIcon: { alignItems: 'center', gap: 3 },
+  filterBar: { height: 2, borderRadius: 1, backgroundColor: '#23493b' },
+  activeFilterBar: { backgroundColor: '#fff' },
   locationIcon: { width: 24, height: 24, tintColor: '#23493b' },
   locationNotice: { maxWidth: 260, padding: 10, borderRadius: 8, backgroundColor: '#fff' },
   settings: { alignSelf: 'flex-start', paddingVertical: 10 },
@@ -299,7 +367,21 @@ const styles = StyleSheet.create({
   primaryText: { color: '#fff', fontSize: 15, fontWeight: '700' },
   marker: { width: 27, height: 27, borderRadius: 14, borderWidth: 3, borderColor: '#fff', backgroundColor: '#1b543e', alignItems: 'center', justifyContent: 'center' },
   markerDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#fff' },
-  listPanel: { flex: 1, minHeight: 0, paddingHorizontal: 20, paddingTop: 8 },
+  sheetOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.35)' },
+  sheet: { height: '50%', minHeight: 0, backgroundColor: '#f8f7f2', borderTopLeftRadius: 24, borderTopRightRadius: 24 },
+  sheetHeader: { paddingHorizontal: 20, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  sheetTitle: { color: '#17392d', fontSize: 24, fontWeight: '700' },
+  sheetClose: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  sheetCloseIcon: { color: '#23493b', fontSize: 24 },
+  sheetScroll: { flex: 1 },
+  sheetFooter: { paddingHorizontal: 20, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#c3cec6' },
+  applyButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  disabledApply: { backgroundColor: '#52665c' },
+  filterOptions: { gap: 8, paddingHorizontal: 20, paddingBottom: 8 },
+  filterButton: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#e5ede5' },
+  selectedFilter: { backgroundColor: '#1b543e' },
+  selectedFilterText: { color: '#fff' },
+  listPanel: { flex: 1, flexBasis: 64, minHeight: 0, paddingHorizontal: 20, paddingTop: 8 },
   itemList: { flex: 1 },
   secondary: { color: '#475951', fontSize: 14 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, borderBottomColor: '#d8e0d8', borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 6 },

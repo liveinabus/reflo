@@ -4,7 +4,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { LocationItem, LocationItemDetails } from './locationItems';
-import { parseIntegerCriterion, type LocationList } from './locationLists';
+import { getChoiceOption, parseIntegerCriterion, type LocationList } from './locationLists';
 
 type Props = {
   list: LocationList;
@@ -45,6 +45,12 @@ export function LocationItemEditor({ list, item, onClose, onSave }: Props) {
     const criteria = { ...item?.criteria };
     for (const definition of list.criteria) {
       switch (definition.type) {
+        case 'choice': {
+          const value = inputFor(definition.key);
+          if (value) criteria[definition.key] = getChoiceOption(definition, value)?.id ?? null;
+          else delete criteria[definition.key];
+          break;
+        }
         case 'bounded-integer': {
           const value = parseIntegerCriterion(definition, inputFor(definition.key));
           if (value === undefined) {
@@ -99,6 +105,23 @@ export function LocationItemEditor({ list, item, onClose, onSave }: Props) {
               onChangeText={setNotes} multiline editable={!saving} />
             {list.criteria.map((definition) => {
               switch (definition.type) {
+                case 'choice': {
+                  const selectedId = getChoiceOption(definition, inputFor(definition.key))?.id ?? '';
+                  return (
+                    <View key={definition.key} style={styles.criterion}>
+                      <Text style={styles.label}>{definition.label}</Text>
+                      <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel={definition.label}>
+                        {[{ id: '', label: 'Unset' }, ...definition.options].map(({ id, label }) => (
+                          <Pressable key={id} accessibilityRole="radio" accessibilityState={{ checked: selectedId === id }}
+                            disabled={saving} style={[styles.choice, selectedId === id && styles.selectedChoice]}
+                            onPress={() => setInputs((current) => ({ ...current, [definition.key]: id }))}>
+                            <Text style={[styles.label, selectedId === id && styles.selectedText]}>{label}</Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    </View>
+                  );
+                }
                 case 'bounded-integer':
                   return (
                     <View key={definition.key} style={styles.criterion}>
@@ -139,6 +162,10 @@ const styles = StyleSheet.create({
   notes: { minHeight: 100, textAlignVertical: 'top' },
   help: { color: '#475951' },
   criterion: { gap: 9 },
+  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  choice: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#e5ede5' },
+  selectedChoice: { backgroundColor: '#1b543e' },
+  selectedText: { color: '#fff' },
   error: { color: '#a12525' },
   actions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 14 },
   cancel: { padding: 14 },
