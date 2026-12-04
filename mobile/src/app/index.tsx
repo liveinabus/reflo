@@ -2,7 +2,7 @@ import { Camera, Layer, LayerAnnotation, Map, Marker, type CameraRef, type LngLa
 import * as Location from 'expo-location';
 import { Link } from 'expo-router';
 import { type SQLiteDatabase } from 'expo-sqlite';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LocationItemEditor } from '../LocationItemEditor';
@@ -172,17 +172,20 @@ function Reflo({ db, list, items: savedItems }: Project) {
               }} />
             </LayerAnnotation>
           ) : null}
-          {visibleItems.map((item) => (
-            <Marker
-              key={item.id}
-              lngLat={[item.longitude, item.latitude]}
-              accessibilityLabel={item.name}
-              accessibilityRole="button"
-              onPress={() => editItem(item)}
-            >
-              <View style={styles.marker}><View style={styles.markerDot} /></View>
-            </Marker>
-          ))}
+          {/* Rebuild the saved markers together when an applied filter changes. */}
+          <Fragment key={`${filters.visitStatus}:${filters.minimumAccessScore}:${filters.includeUnknownAccess}`}>
+            {visibleItems.map((item) => (
+              <Marker
+                key={item.id}
+                lngLat={[item.longitude, item.latitude]}
+                accessibilityLabel={item.name}
+                accessibilityRole="button"
+                onPress={() => editItem(item)}
+              >
+                <View style={styles.marker}><View style={styles.markerDot} /></View>
+              </Marker>
+            ))}
+          </Fragment>
         </Map>
         {basemapUnavailable ? (
           <Pressable accessibilityRole="button" style={styles.notice} onPress={() => setBasemapUnavailable(false)}>
