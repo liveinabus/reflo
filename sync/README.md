@@ -26,10 +26,10 @@ npm.cmd ci
 $env:REFLO_LOCAL_SYNC_BUILD = '1'
 $env:EXPO_PUBLIC_REFLO_SYNC_URL = 'http://127.0.0.1:8787'
 adb reverse tcp:8787 tcp:8787
-npx.cmd expo run:android --variant debugOptimized --no-bundler
+npx.cmd expo run:android --variant release --no-bundler
 ```
 
-Use a checkout without a generated `android` directory so Expo generates the test package. The optimized debug build includes the JavaScript bundle for offline restarts and allows the emulator's local HTTP connection.
+Use a checkout without a generated `android` directory so Expo generates the test package. The release variant embeds the JavaScript bundle for offline restarts. The local test configuration permits HTTP to emulator loopback.
 
 ## Repeat the checks
 
@@ -38,4 +38,4 @@ Use a checkout without a generated `android` directory so Expo generates the tes
 3. Run `adb reverse --remove tcp:8787` to disconnect Android from the API. Edit the note on Android, force-stop and reopen the app, and verify the edit is still there. Stop the API with Ctrl+C, set `$env:REFLO_DROP_FIRST_UPLOAD_RESPONSE = '1'`, and restart it against the same database. Restore the reverse mapping and tap **Sync**. The first upload commits and loses its response. Refresh the browser to see the edit. Tap **Sync** again and verify the record and its revision stay the same. To inspect revisions, open [the local records endpoint](http://127.0.0.1:8787/api/houses). Remove the environment flag before subsequent server runs.
 4. Disconnect Android again. Edit the same note on both surfaces. Restore the reverse mapping and tap **Sync**. Confirm Android reports a conflict and retains its local note across restart. Refresh the browser and verify it still shows the independently saved server note.
 
-The proof keeps conflicts pending on Android and leaves the server version in the browser. It provides no conflict-resolution action.
+The proof keeps conflicts pending on Android and leaves the server version in the browser.
