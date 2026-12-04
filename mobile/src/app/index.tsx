@@ -3,11 +3,11 @@ import * as Location from 'expo-location';
 import { Link } from 'expo-router';
 import { type SQLiteDatabase } from 'expo-sqlite';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LocationItemEditor } from '../LocationItemEditor';
 import { listLocationItems, openLocationDatabase, saveLocationItem, type LocationItem, type LocationItemDetails } from '../locationItems';
-import { formatCriterion, getChoiceOption, housesList, visitStatusCriterion, type LocationList } from '../locationLists';
+import { accessRoadCriterion, formatCriterion, getChoiceOption, housesList, visitStatusCriterion, type LocationList } from '../locationLists';
 import { acquireLocationFix, isLowConfidence } from '../locationFix';
 
 const mapStyleUrl = process.env.EXPO_PUBLIC_MAP_STYLE_URL?.trim()
@@ -22,16 +22,30 @@ const defaultCenter: LngLat = [5.1214, 52.0907];
 type Editor = { coordinate: LngLat; item?: LocationItem };
 type Project = { db: SQLiteDatabase; items: LocationItem[]; list: LocationList };
 const visitStatusFilters = [{ id: 'all', label: 'All' }, { id: 'unset', label: 'Unset' }, ...visitStatusCriterion.options];
+const accessRoadMinimums = [null, ...Array.from(
+  { length: accessRoadCriterion.max - accessRoadCriterion.min + 1 },
+  (_, index) => accessRoadCriterion.min + index,
+)];
+type HouseFilters = { visitStatus: string; minimumAccessScore: number | null; includeUnknownAccess: boolean };
+const initialFilters: HouseFilters = { visitStatus: 'all', minimumAccessScore: null, includeUnknownAccess: true };
 
 function Reflo({ db, list, items: savedItems }: Project) {
   const [items, setItems] = useState(savedItems);
-  const [visitStatusFilter, setVisitStatusFilter] = useState('all');
-  const [draftFilter, setDraftFilter] = useState<string | null>(null);
-  const filterActive = visitStatusFilter !== 'all';
+  const [filters, setFilters] = useState(initialFilters);
+  const [draftFilter, setDraftFilter] = useState<HouseFilters | null>(null);
+  const filterActive = filters.visitStatus !== 'all' || filters.minimumAccessScore !== null;
+  const filterChanged = draftFilter !== null && (
+    draftFilter.visitStatus !== filters.visitStatus ||
+    draftFilter.minimumAccessScore !== filters.minimumAccessScore ||
+    draftFilter.includeUnknownAccess !== filters.includeUnknownAccess
+  );
   const dismissFilter = () => setDraftFilter(null);
-  const visibleItems = visitStatusFilter === 'all' ? items : items.filter((item) => {
+  const visibleItems = !filterActive ? items : items.filter((item) => {
     const option = getChoiceOption(visitStatusCriterion, item.criteria[visitStatusCriterion.key]);
-    return (option?.id ?? 'unset') === visitStatusFilter;
+    if (filters.visitStatus !== 'all' && (option?.id ?? 'unset') !== filters.visitStatus) return false;
+    if (filters.minimumAccessScore === null) return true;
+    const score = item.criteria[accessRoadCriterion.key];
+    return typeof score === 'number' ? score >= filters.minimumAccessScore : filters.includeUnknownAccess;
   });
   const [editor, setEditor] = useState<Editor | null>(null);
   const [adding, setAdding] = useState(false);
@@ -202,7 +216,7 @@ function Reflo({ db, list, items: savedItems }: Project) {
           <Pressable accessibilityRole="button" accessibilityLabel="Filter"
             accessibilityState={{ selected: filterActive }}
             style={[styles.roundButton, filterActive && styles.selectedFilter]}
-            onPress={() => setDraftFilter(visitStatusFilter)}>
+            onPress={() => setDraftFilter(filters)}>
             <View accessible={false} style={styles.filterIcon}>
               {[20, 14, 8].map((width) => (
                 <View key={width} style={[styles.filterBar, { width }, filterActive && styles.activeFilterBar]} />
@@ -223,9 +237,9 @@ function Reflo({ db, list, items: savedItems }: Project) {
           style={styles.itemList}
           data={visibleItems}
           keyExtractor={(item) => String(item.id)}
-          ListEmptyComponent={<Text style={styles.secondary}>{visitStatusFilter === 'all'
-            ? `Drop a pin or press and hold on the map to save a ${list.itemLabel}.`
-            : 'No houses match this status. Choose All to see every saved house.'}</Text>}
+          ListEmptyComponent={<Text style={styles.secondary}>{filterActive
+            ? 'No houses match the current filters. Adjust or clear them to see more houses.'
+            : `Drop a pin or press and hold on the map to save a ${list.itemLabel}.`}</Text>}
           renderItem={({ item }) => (
             <Pressable accessibilityRole="button" style={styles.row} onPress={() => editItem(item)}>
               <View style={styles.rowText}>
@@ -257,19 +271,46 @@ function Reflo({ db, list, items: savedItems }: Project) {
               <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.filterOptions}>
                 <Text accessibilityRole="header" style={styles.actionText}>{visitStatusCriterion.label}</Text>
                 {visitStatusFilters.map(({ id, label }) => (
-                  <Pressable key={id} accessibilityRole="radio" accessibilityState={{ checked: draftFilter === id }}
-                    style={[styles.filterButton, draftFilter === id && styles.selectedFilter]}
-                    onPress={() => setDraftFilter(id)}>
-                    <Text style={[styles.actionText, draftFilter === id && styles.selectedFilterText]}>{label}</Text>
+                  <Pressable key={id} accessibilityRole="radio" accessibilityState={{ checked: draftFilter.visitStatus === id }}
+                    style={[styles.filterButton, draftFilter.visitStatus === id && styles.selectedFilter]}
+                    onPress={() => setDraftFilter({ ...draftFilter, visitStatus: id })}>
+                    <Text style={[styles.actionText, draftFilter.visitStatus === id && styles.selectedFilterText]}>{label}</Text>
                   </Pressable>
                 ))}
+                <Text accessibilityRole="header" style={styles.actionText}>{accessRoadCriterion.label}</Text>
+                <Text style={styles.secondary}>Minimum score</Text>
+                <View style={styles.scoreChoices}>
+                  {accessRoadMinimums.map((minimum) => {
+                    const selected = draftFilter.minimumAccessScore === minimum;
+                    return (
+                      <Pressable key={minimum ?? 'none'} accessibilityRole="radio"
+                        accessibilityLabel={minimum === null ? 'No minimum' : `Minimum score ${minimum}`}
+                        accessibilityState={{ checked: selected }}
+                        style={[styles.filterButton, styles.scoreChoice, selected && styles.selectedFilter]}
+                        onPress={() => setDraftFilter({
+                          ...draftFilter,
+                          minimumAccessScore: minimum,
+                          includeUnknownAccess: minimum === null || draftFilter.includeUnknownAccess,
+                        })}>
+                        <Text style={[styles.actionText, selected && styles.selectedFilterText]}>{minimum ?? 'No minimum'}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                {draftFilter.minimumAccessScore !== null ? (
+                  <View style={styles.unknownAccess}>
+                    <Text style={styles.actionText}>Include unknown scores</Text>
+                    <Switch accessibilityLabel="Include unknown scores" value={draftFilter.includeUnknownAccess}
+                      onValueChange={(includeUnknownAccess) => setDraftFilter({ ...draftFilter, includeUnknownAccess })} />
+                  </View>
+                ) : null}
               </ScrollView>
               <View style={styles.sheetFooter}>
-                <Pressable accessibilityRole="button" disabled={draftFilter === visitStatusFilter}
-                  accessibilityState={{ disabled: draftFilter === visitStatusFilter }}
-                  style={[styles.primary, styles.applyButton, draftFilter === visitStatusFilter && styles.disabledApply]}
+                <Pressable accessibilityRole="button" disabled={!filterChanged}
+                  accessibilityState={{ disabled: !filterChanged }}
+                  style={[styles.primary, styles.applyButton, !filterChanged && styles.disabledApply]}
                   onPress={() => {
-                    setVisitStatusFilter(draftFilter);
+                    setFilters(draftFilter);
                     dismissFilter();
                   }}>
                   <Text style={styles.primaryText}>Apply</Text>
@@ -378,6 +419,9 @@ const styles = StyleSheet.create({
   applyButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   disabledApply: { backgroundColor: '#52665c' },
   filterOptions: { gap: 8, paddingHorizontal: 20, paddingBottom: 8 },
+  scoreChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  scoreChoice: { minWidth: 48, alignItems: 'center' },
+  unknownAccess: { flexDirection: 'row', minHeight: 48, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' },
   filterButton: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#e5ede5' },
   selectedFilter: { backgroundColor: '#1b543e' },
   selectedFilterText: { color: '#fff' },
