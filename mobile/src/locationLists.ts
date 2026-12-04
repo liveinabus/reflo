@@ -39,20 +39,22 @@ export const visitStatusCriterion: ChoiceCriterion = {
   ],
 };
 
+export const accessRoadCriterion: IntegerCriterion = {
+  key: 'accessScore',
+  type: 'bounded-integer',
+  label: 'Access road',
+  min: 0,
+  max: 10,
+  help: '0 means no access road. Leave blank if unknown.',
+  unknownLabel: 'Access road unknown',
+  valueLabels: { 0: '0/10 · No access road' },
+};
+
 export const housesList: LocationList = {
   id: 'houses',
   label: 'Houses',
   itemLabel: 'house',
-  criteria: [{
-    key: 'accessScore',
-    type: 'bounded-integer',
-    label: 'Access road',
-    min: 0,
-    max: 10,
-    help: '0 means no access road. Leave blank if unknown.',
-    unknownLabel: 'Access road unknown',
-    valueLabels: { 0: '0/10 · No access road' },
-  }, visitStatusCriterion],
+  criteria: [accessRoadCriterion, visitStatusCriterion],
 };
 
 export function parseIntegerCriterion(definition: IntegerCriterion, input: string): number | null | undefined {
