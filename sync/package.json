@@ -1,0 +1,17 @@
+{
+  "name": "reflo-local-sync",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.ts",
+    "check": "tsc --ignoreConfig --noEmit --strict --module nodenext --target es2024 --types node server.ts"
+  },
+  "dependencies": {
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.0",
+    "typescript": "~6.0.3"
+  }
+}
