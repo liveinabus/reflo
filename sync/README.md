@@ -1,6 +1,6 @@
 # Local Android and browser sync
 
-Use an Android emulator with synthetic houses. The local build has a separate package and SQLite database from the regular Reflo app. Sync runs only when you tap **Sync**.
+Use an Android emulator with synthetic houses. The local build has a separate package and SQLite database from the regular Reflo app. It syncs on launch, on foreground return, after saves, and when its local API becomes reachable again. Open **Sync** for progress and results or use **Sync now** to retry immediately.
 
 ## Start the local services
 
@@ -37,9 +37,11 @@ Use a checkout without a generated `android` directory so Expo generates the tes
 
 ## Repeat the checks
 
-1. Save a synthetic named house with a pin, example URL, note, visit status, and a road score of zero. Tap **Sync**, then **Refresh** in the browser. Confirm exactly one matching house with all the details. Repeat with a blank score if testing both states.
-2. Change the browser note and save it. Tap **Sync** in Android and reopen that house to see the browser note.
-3. Run `adb reverse --remove tcp:8787` to disconnect Android from the API. Edit the note on Android, force-stop and reopen the app, and verify the edit is still there. From the repository root, set `$env:REFLO_DROP_FIRST_UPLOAD_RESPONSE = '1'` and run `docker compose up -d --force-recreate api`. Restore the reverse mapping and tap **Sync**. The first upload commits and loses its response. Refresh the browser to see the edit. Tap **Sync** again and verify the record and its revision stay the same. To inspect revisions, open [the local records endpoint](http://127.0.0.1:8787/api/houses). Run `Remove-Item Env:REFLO_DROP_FIRST_UPLOAD_RESPONSE` and recreate the API again to resume normal operation.
-4. Disconnect Android again. Edit the same note on both surfaces. Restore the reverse mapping and tap **Sync**. Confirm Android reports a conflict and retains its local note across restart. Refresh the browser and verify it still shows the independently saved server note.
+1. Save two synthetic named houses. Include a pin, example URL, note, visit status, and road score of zero on one. Refresh the browser and verify the automatic save sync produced one row per house.
+2. Save a new browser note while Android is force-stopped, then launch Android and verify the note. Repeat while Android is backgrounded and verify the new note when returning to the app.
+3. Force-stop Reflo, run `adb reverse --remove tcp:8787`, then relaunch to disconnect Android from the API and close any reused connection. Save an edit, force-stop and reopen, and verify the edit survived. From the repository root, set `$env:REFLO_DROP_FIRST_UPLOAD_RESPONSE = '1'` and run `docker compose up -d --force-recreate api`. Restore the reverse mapping while Reflo is open. The upload commits and loses its response. Verify Android retries and the browser shows exactly one edit with one revision increment. You can also use **Sync now** during a retry delay. Inspect revisions in [the local records endpoint](http://127.0.0.1:8787/api/houses). Run `Remove-Item Env:REFLO_DROP_FIRST_UPLOAD_RESPONSE` and recreate the API to reset the simulation.
+4. Repeat the disconnect procedure. Edit the same house on both surfaces and another house only on Android. Reconnect and verify the edited version remains visible on each surface for the conflict, while the other Android edit reaches the browser. Reopen the app and confirm the conflict and local note survive.
+
+Run the sync regression checks with `node --test tests/*.test.mjs` from `mobile` using Node 24 or newer.
 
 The proof keeps conflicts pending on Android and leaves the server version in the browser.

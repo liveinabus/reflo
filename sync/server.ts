@@ -161,6 +161,10 @@ createServer(async (request, response) => {
         return;
       }
     }
+    if (request.method === 'HEAD' && request.url === '/api/houses') {
+      response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+      return;
+    }
     if (request.method === 'GET' && request.url === '/api/houses') {
       const { rows } = await pool.query<{ document: House }>('SELECT document FROM houses ORDER BY id');
       json(response, 200, rows.map(({ document }) => document));

@@ -6,7 +6,7 @@ import { ActivityIndicator, FlatList, Image, Linking, Modal, Pressable, ScrollVi
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LocationItemEditor } from '../LocationItemEditor';
 import { MinimumScoreSlider } from '../MinimumScoreSlider';
-import { saveLocationItem, type LocationItem, type LocationItemDetails } from '../locationItems';
+import type { LocationItem, LocationItemDetails } from '../locationItems';
 import { accessRoadCriterion, formatCriterion, getChoiceOption, housesList, visitStatusCriterion } from '../locationLists';
 import { acquireLocationFix, isLowConfidence } from '../locationFix';
 import { syncUrl } from '../houseSync';
@@ -28,8 +28,8 @@ type HouseFilters = { visitStatus: string; minimumAccessScore: number | null; in
 type FilterDraft = Omit<HouseFilters, 'minimumAccessScore'> & { roadEnabled: boolean; minimumAccessScore: number };
 const initialFilters: HouseFilters = { visitStatus: 'all', minimumAccessScore: null, includeUnknownAccess: true };
 
-function Reflo({ db, items }: HouseProject) {
-  const { setItems, syncing } = useHouseWorkspace();
+function Reflo({ items }: Pick<HouseProject, 'items'>) {
+  const { save: saveHouse } = useHouseWorkspace();
   const list = housesList;
   const [filters, setFilters] = useState(initialFilters);
   const [draftFilter, setDraftFilter] = useState<FilterDraft | null>(null);
@@ -66,13 +66,11 @@ function Reflo({ db, items }: HouseProject) {
   });
 
   function addItem(coordinate: LngLat) {
-    if (syncing) return;
     setAdding(false);
     setEditor({ coordinate });
   }
 
   function editItem(item: LocationItem) {
-    if (syncing) return;
     const coordinate: LngLat = [item.longitude, item.latitude];
     setAdding(false);
     camera.current?.easeTo({ center: coordinate, zoom: 15, duration: 250 });
@@ -82,10 +80,7 @@ function Reflo({ db, items }: HouseProject) {
   async function save(details: LocationItemDetails) {
     if (!editor) return;
     const [longitude, latitude] = editor.coordinate;
-    const item = await saveLocationItem(db, list, { longitude, latitude }, details, editor.item?.id);
-    setItems((current) => editor.item
-      ? current.map((existing) => existing.id === item.id ? item : existing)
-      : [item, ...current]);
+    await saveHouse({ longitude, latitude }, details, editor.item);
     setEditor(null);
   }
 

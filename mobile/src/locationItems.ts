@@ -3,6 +3,7 @@ import { housesList, type CriterionValues, type LocationList } from './locationL
 
 export type LocationItem = {
   id: number;
+  revision: number;
   listId: string;
   longitude: number;
   latitude: number;
@@ -18,14 +19,13 @@ type LocationRow = Omit<LocationItem, 'criteria'> & { criterionValues: string };
 
 export async function initializeLocationDatabase(db: SQLiteDatabase) {
   await db.withExclusiveTransactionAsync(async (tx) => {
-    const version = await tx.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
-    if (version?.user_version === 2) return;
-    if (version?.user_version !== 0 && version?.user_version !== 1) {
-      throw new Error('Unsupported location database version');
-    }
+    const row = await tx.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+    const version = row?.user_version;
+    if (version === 3) return;
+    if (version !== 0 && version !== 1 && version !== 2) throw new Error('Unsupported location database version');
 
-    if (version.user_version === 0) await initializeHouses(tx);
-    await tx.execAsync(`
+    if (version === 0) await initializeHouses(tx);
+    if (version < 2) await tx.execAsync(`
       ALTER TABLE location_items ADD COLUMN syncId TEXT;
       ALTER TABLE location_items ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE location_items ADD COLUMN pendingId TEXT;
@@ -37,7 +37,10 @@ export async function initializeLocationDatabase(db: SQLiteDatabase) {
         payload TEXT NOT NULL,
         conflict TEXT
       );
-      PRAGMA user_version = 2;
+    `);
+    await tx.execAsync(`
+      ALTER TABLE location_items ADD COLUMN lastPullRevision INTEGER NOT NULL DEFAULT 0;
+      PRAGMA user_version = 3;
     `);
   });
 }
@@ -84,7 +87,7 @@ export async function openLocationDatabase() {
 
 export async function listLocationItems(db: SQLiteDatabase, listId: string): Promise<LocationItem[]> {
   const rows = await db.getAllAsync<LocationRow>(
-    `SELECT id, listId, longitude, latitude, name, listingUrl, notes, criterionValues
+    `SELECT id, revision, listId, longitude, latitude, name, listingUrl, notes, criterionValues
      FROM location_items WHERE listId = ? ORDER BY id DESC`, listId,
   );
   return rows.map(({ criterionValues, ...row }) => ({
@@ -97,25 +100,28 @@ export async function saveLocationItem(
   list: LocationList,
   coordinates: Coordinates,
   details: LocationItemDetails,
-  id?: number,
+  base?: Pick<LocationItem, 'id' | 'revision'>,
 ): Promise<LocationItem> {
   const { name, listingUrl, notes, criteria } = details;
   const values = JSON.stringify(criteria);
-  if (id === undefined) {
+  if (!base) {
     const result = await db.runAsync(
       `INSERT INTO location_items
        (listId, longitude, latitude, name, listingUrl, notes, criterionValues, syncId, pendingId)
        VALUES (?, ?, ?, ?, ?, ?, ?, lower(hex(randomblob(16))), lower(hex(randomblob(16))))`,
       list.id, coordinates.longitude, coordinates.latitude, name, listingUrl, notes, values,
     );
-    return { id: result.lastInsertRowId, listId: list.id, ...coordinates, ...details };
+    return { id: result.lastInsertRowId, revision: 0, listId: list.id, ...coordinates, ...details };
   }
 
-  const result = await db.runAsync(
+  // An editor can outlive a pull. Keep its original base after a server update,
+  // while letting acknowledgements of our own uploads advance its base.
+  const result = await db.getFirstAsync<{ revision: number }>(
     `UPDATE location_items SET name = ?, listingUrl = ?, notes = ?, criterionValues = ?,
-     pendingId = lower(hex(randomblob(16))) WHERE listId = ? AND id = ?`,
-    name, listingUrl, notes, values, list.id, id,
+     revision = CASE WHEN lastPullRevision > ? THEN min(revision, ?) ELSE revision END,
+     pendingId = lower(hex(randomblob(16))) WHERE listId = ? AND id = ? RETURNING revision`,
+    name, listingUrl, notes, values, base.revision, base.revision, list.id, base.id,
   );
-  if (result.changes !== 1) throw new Error('Location item not found in this list');
-  return { id, listId: list.id, ...coordinates, ...details };
+  if (!result) throw new Error('Location item not found in this list');
+  return { id: base.id, revision: result.revision, listId: list.id, ...coordinates, ...details };
 }

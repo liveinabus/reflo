@@ -1,20 +1,63 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { LocationItem } from './locationItems';
+import { withLocationAccess } from './locationAccess';
 
-type SyncHouse = Omit<LocationItem, 'id'> & { syncId: string; revision: number };
+type SyncHouse = Omit<LocationItem, 'id'> & { syncId: string };
 type OutboxEntry = { syncId: string; operationId: string; payload: string };
 type PendingHouse = Omit<SyncHouse, 'criteria'> & { criterionValues: string; pendingId: string };
 
 const configuredUrl = process.env.EXPO_PUBLIC_REFLO_SYNC_URL?.trim();
 export const syncUrl = configuredUrl && /^http:\/\/127\.0\.0\.1:\d+$/.test(configuredUrl) ? configuredUrl : undefined;
 
-async function request(url: string, init?: RequestInit) {
+export class TransientSyncError extends Error {}
+
+async function request<T>(
+  url: string,
+  init: RequestInit,
+  consume: (response: Response) => T | Promise<T>,
+  timeoutMs = 10000,
+): Promise<T> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timeout = setTimeout(() => {
+      reject(new TransientSyncError('Sync request timed out'));
+      controller.abort();
+    }, timeoutMs);
+  });
+  async function fetchAndConsume() {
+    let response: Response;
+    try {
+      response = await fetch(url, { ...init, signal: controller.signal });
+    } catch {
+      throw new TransientSyncError('Could not reach the server');
+    }
+    if (response.status >= 500 || response.status === 408 || response.status === 429) {
+      throw new TransientSyncError('Server temporarily unavailable');
+    }
+    return consume(response);
+  }
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    // Keep the deadline through body parsing even if abort does not settle a stalled read.
+    return await Promise.race([fetchAndConsume(), deadline]);
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+export async function canReachSync(url: string) {
+  try {
+    return await request(`${url}/api/houses`, { method: 'HEAD' }, (response) => response.ok, 1500);
+  } catch {
+    return false;
+  }
+}
+
+async function readResponse<T>(response: Response): Promise<T> {
+  try {
+    return await response.json() as T;
+  } catch {
+    throw new TransientSyncError('Incomplete sync response');
   }
 }
 
@@ -25,7 +68,7 @@ export async function countHouseConflicts(db: SQLiteDatabase) {
 
 async function nextUpload(db: SQLiteDatabase) {
   let upload: OutboxEntry | null = null;
-  await db.withExclusiveTransactionAsync(async (tx) => {
+  await withLocationAccess(db, () => db.withExclusiveTransactionAsync(async (tx) => {
     upload = await tx.getFirstAsync<OutboxEntry>('SELECT syncId, operationId, payload FROM house_outbox WHERE conflict IS NULL LIMIT 1');
     if (upload) return;
     const pending = await tx.getFirstAsync<PendingHouse>(`
@@ -39,47 +82,58 @@ async function nextUpload(db: SQLiteDatabase) {
     const payload = JSON.stringify({ operationId: pendingId, house: { ...house, criteria: JSON.parse(criterionValues) } });
     upload = { syncId: house.syncId, operationId: pendingId, payload };
     await tx.runAsync('INSERT INTO house_outbox (syncId, operationId, payload) VALUES (?, ?, ?)', house.syncId, pendingId, payload);
-  });
+  }));
   return upload as OutboxEntry | null;
 }
 
 export async function syncHouses(db: SQLiteDatabase, url: string) {
   for (let upload = await nextUpload(db); upload; upload = await nextUpload(db)) {
     const { syncId, operationId, payload } = upload;
-    const response = await request(`${url}/api/house-uploads`, {
+    const result = await request(`${url}/api/house-uploads`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload,
+    }, async (response) => {
+      if (response.status === 409) {
+        const { server } = await readResponse<{ server: SyncHouse | null }>(response);
+        if (server === undefined) throw new TransientSyncError('Incomplete conflict response');
+        return { server };
+      }
+      if (!response.ok) throw new Error('Upload failed');
+      const { revision } = await readResponse<{ revision: number }>(response);
+      if (!Number.isSafeInteger(revision) || revision < 1) throw new TransientSyncError('Invalid upload acknowledgement');
+      return { revision };
     });
-    if (response.status === 409) {
-      const { server } = await response.json() as { server: SyncHouse | null };
-      await db.runAsync('UPDATE house_outbox SET conflict = ? WHERE syncId = ?', JSON.stringify(server), syncId);
+    if (result.server !== undefined) {
+      await withLocationAccess(db, () => db.runAsync(
+        'UPDATE house_outbox SET conflict = ? WHERE syncId = ?', JSON.stringify(result.server), syncId,
+      ));
       continue;
     }
-    if (!response.ok) throw new Error('Upload failed');
-    const { revision } = await response.json() as { revision: number };
-    await db.withExclusiveTransactionAsync(async (tx) => {
+    await withLocationAccess(db, () => db.withExclusiveTransactionAsync(async (tx) => {
       await tx.runAsync(`
         UPDATE location_items SET revision = ?, pendingId = CASE WHEN pendingId = ? THEN NULL ELSE pendingId END
         WHERE syncId = ?
-      `, revision, operationId, syncId);
+      `, result.revision, operationId, syncId);
       await tx.runAsync('DELETE FROM house_outbox WHERE syncId = ?', syncId);
-    });
+    }));
   }
 
-  const response = await request(`${url}/api/houses`);
-  if (!response.ok) throw new Error('Download failed');
-  const houses = await response.json() as SyncHouse[];
-  await db.withExclusiveTransactionAsync(async (tx) => {
+  const houses = await request(`${url}/api/houses`, {}, (response) => {
+    if (!response.ok) throw new Error('Download failed');
+    return readResponse<SyncHouse[]>(response);
+  });
+  await withLocationAccess(db, () => db.withExclusiveTransactionAsync(async (tx) => {
     for (const house of houses) {
       await tx.runAsync(`
         INSERT INTO location_items
-          (syncId, listId, longitude, latitude, name, listingUrl, notes, criterionValues, revision)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (syncId, listId, longitude, latitude, name, listingUrl, notes, criterionValues, revision, lastPullRevision)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(syncId) DO UPDATE SET listId = excluded.listId, longitude = excluded.longitude,
           latitude = excluded.latitude, name = excluded.name, listingUrl = excluded.listingUrl,
-          notes = excluded.notes, criterionValues = excluded.criterionValues, revision = excluded.revision
+          notes = excluded.notes, criterionValues = excluded.criterionValues, revision = excluded.revision,
+          lastPullRevision = excluded.lastPullRevision
         WHERE location_items.pendingId IS NULL AND excluded.revision > location_items.revision
       `, house.syncId, house.listId, house.longitude, house.latitude, house.name,
-      house.listingUrl, house.notes, JSON.stringify(house.criteria), house.revision);
+      house.listingUrl, house.notes, JSON.stringify(house.criteria), house.revision, house.revision);
     }
-  });
+  }));
 }
