@@ -35,6 +35,7 @@
   </article>
 </template>
 <script type="module">
+  const apiBase = (import.meta.env.VITE_REFLO_API_URL || 'http://127.0.0.1:8787').replace(/\/+$/, '');
   const houses = document.querySelector('#houses');
   const status = document.querySelector('#status');
   const template = document.querySelector('#house');
@@ -60,7 +61,7 @@
       event.preventDefault();
       button.disabled = true;
       try {
-        const response = await fetch(`/api/houses/${house.syncId}/note`, {
+        const response = await fetch(`${apiBase}/api/houses/${house.syncId}/note`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ notes: notes.value, revision }),
@@ -83,7 +84,7 @@
 
   async function refresh() {
     try {
-      const response = await fetch('/api/houses');
+      const response = await fetch(`${apiBase}/api/houses`);
       if (!response.ok) throw new Error('Load failed');
       const records = await response.json();
       houses.replaceChildren(...records.map(renderHouse));
