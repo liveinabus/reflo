@@ -15,7 +15,7 @@ Reflo starts with an Android house-visit prototype. The first field test is to d
 
 The Android prototype displays OpenFreeMap Liberty. Set `EXPO_PUBLIC_MAP_STYLE_URL` in a local Expo environment file or in the EAS build environment to override the style. Long-press the map or use **Drop a pin** to save a house. Tap its pin or list row to edit it. House records are stored on the device in SQLite.
 
-**Settings → Offline maps** shows the current download status. Offline packs remain unavailable. [OpenFreeMap's public service terms](https://openfreemap.org/tos/) require no more than 3,000 tiles, 50 MB, and four parallel requests per download, plus a unique app User-Agent. The installed MapLibre React Native offline interface cannot enforce the per-download byte and request limits or set that download User-Agent. The full offline basemap test is pending. House persistence can be tested separately in airplane mode.
+**Settings → Download offline map** opens the current download status. Offline packs remain unavailable. [OpenFreeMap's public service terms](https://openfreemap.org/tos/) require no more than 3,000 tiles, 50 MB, and four parallel requests per download, plus a unique app User-Agent. The installed MapLibre React Native offline interface cannot enforce the per-download byte and request limits or set that download User-Agent. The full offline basemap test is pending. House persistence can be tested separately in airplane mode.
 
 ## Bootstrap on Windows
 
