@@ -1,16 +1,17 @@
 import { Camera, Layer, LayerAnnotation, Map, Marker, type CameraRef, type LngLat } from '@maplibre/maplibre-react-native';
 import * as Location from 'expo-location';
 import { Link } from 'expo-router';
-import { type SQLiteDatabase } from 'expo-sqlite';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LocationItemEditor } from '../LocationItemEditor';
 import { MinimumScoreSlider } from '../MinimumScoreSlider';
-import { listLocationItems, openLocationDatabase, saveLocationItem, type LocationItem, type LocationItemDetails } from '../locationItems';
-import { accessRoadCriterion, formatCriterion, getChoiceOption, housesList, visitStatusCriterion, type LocationList } from '../locationLists';
+import { saveLocationItem, type LocationItem, type LocationItemDetails } from '../locationItems';
+import { accessRoadCriterion, formatCriterion, getChoiceOption, housesList, visitStatusCriterion } from '../locationLists';
 import { acquireLocationFix, isLowConfidence } from '../locationFix';
-import { countHouseConflicts, syncHouses, syncUrl } from '../houseSync';
+import { syncUrl } from '../houseSync';
+import { useHouseWorkspace, type HouseProject } from '../HouseWorkspace';
+import { HeaderIcon } from '../HeaderIcon';
 
 const mapStyleUrl = process.env.EXPO_PUBLIC_MAP_STYLE_URL?.trim()
   || 'https://tiles.openfreemap.org/styles/liberty';
@@ -22,14 +23,14 @@ const emptyMapStyle = {
 const defaultCenter: LngLat = [5.1214, 52.0907];
 
 type Editor = { coordinate: LngLat; item?: LocationItem };
-type Project = { db: SQLiteDatabase; items: LocationItem[]; list: LocationList };
 const visitStatusFilters = [{ id: 'all', label: 'All' }, { id: 'unset', label: 'Unset' }, ...visitStatusCriterion.options];
 type HouseFilters = { visitStatus: string; minimumAccessScore: number | null; includeUnknownAccess: boolean };
 type FilterDraft = Omit<HouseFilters, 'minimumAccessScore'> & { roadEnabled: boolean; minimumAccessScore: number };
 const initialFilters: HouseFilters = { visitStatus: 'all', minimumAccessScore: null, includeUnknownAccess: true };
 
-function Reflo({ db, list, items: savedItems }: Project) {
-  const [items, setItems] = useState(savedItems);
+function Reflo({ db, items }: HouseProject) {
+  const { setItems, syncing } = useHouseWorkspace();
+  const list = housesList;
   const [filters, setFilters] = useState(initialFilters);
   const [draftFilter, setDraftFilter] = useState<FilterDraft | null>(null);
   const draftMinimum = draftFilter?.roadEnabled ? draftFilter.minimumAccessScore : null;
@@ -49,10 +50,6 @@ function Reflo({ db, list, items: savedItems }: Project) {
     return typeof score === 'number' ? score >= filters.minimumAccessScore : filters.includeUnknownAccess;
   });
   const [editor, setEditor] = useState<Editor | null>(null);
-  const [syncing, setSyncing] = useState(false);
-  const [syncMessage, setSyncMessage] = useState('');
-  const [conflicts, setConflicts] = useState(0);
-  const syncPending = useRef(false);
   const [adding, setAdding] = useState(false);
   const [basemapUnavailable, setBasemapUnavailable] = useState(false);
   const [position, setPosition] = useState<LngLat | null>(null);
@@ -62,20 +59,20 @@ function Reflo({ db, list, items: savedItems }: Project) {
   const locationPending = useRef(false);
   const camera = useRef<CameraRef>(null);
   const [initialView] = useState(() => {
-    const item = savedItems[0];
+    const item = items[0];
     return item
       ? { center: [item.longitude, item.latitude] as LngLat, zoom: 15 }
       : { center: defaultCenter, zoom: 12 };
   });
 
   function addItem(coordinate: LngLat) {
-    if (syncPending.current) return;
+    if (syncing) return;
     setAdding(false);
     setEditor({ coordinate });
   }
 
   function editItem(item: LocationItem) {
-    if (syncPending.current) return;
+    if (syncing) return;
     const coordinate: LngLat = [item.longitude, item.latitude];
     setAdding(false);
     camera.current?.easeTo({ center: coordinate, zoom: 15, duration: 250 });
@@ -90,38 +87,6 @@ function Reflo({ db, list, items: savedItems }: Project) {
       ? current.map((existing) => existing.id === item.id ? item : existing)
       : [item, ...current]);
     setEditor(null);
-  }
-
-  useEffect(() => {
-    if (!syncUrl) return;
-    let active = true;
-    void countHouseConflicts(db).then((count) => {
-      if (active) setConflicts(count);
-    }).catch(() => {
-      if (active) setSyncMessage('Could not read sync status.');
-    });
-    return () => { active = false; };
-  }, [db]);
-
-  async function sync() {
-    if (!syncUrl || editor || syncPending.current) return;
-    syncPending.current = true;
-    setSyncing(true);
-    setSyncMessage('');
-    try {
-      await syncHouses(db, syncUrl);
-      setItems(await listLocationItems(db, list.id));
-      const count = await countHouseConflicts(db);
-      setConflicts(count);
-      setSyncMessage(count ? '' : 'Sync complete.');
-    } catch {
-      const count = await countHouseConflicts(db).catch(() => undefined);
-      if (count !== undefined) setConflicts(count);
-      setSyncMessage('Sync failed. Saved edits are still on this device. Try Sync again.');
-    } finally {
-      syncPending.current = false;
-      setSyncing(false);
-    }
   }
 
   async function findMyLocation() {
@@ -173,27 +138,25 @@ function Reflo({ db, list, items: savedItems }: Project) {
   return (
     <>
       <View style={styles.header}>
-        <Text accessibilityRole="header" style={styles.brand}>Reflo</Text>
+        <View style={styles.headerTitles}>
+          <Text accessibilityRole="header" style={styles.brand}>Reflo</Text>
+          <Text style={styles.housesLabel}>{list.label}</Text>
+        </View>
         <View style={styles.headerActions}>
-          <Text accessibilityRole="header" style={styles.housesLabel}>{list.label}</Text>
           {syncUrl ? (
-            <Pressable accessibilityRole="button" disabled={syncing} style={styles.settingsButton} onPress={sync}>
-              <Text style={styles.actionText}>{syncing ? 'Syncing…' : 'Sync'}</Text>
-            </Pressable>
+            <Link href="/sync" asChild>
+              <Pressable accessibilityRole="button" accessibilityLabel="Sync" style={styles.headerButton}>
+                <HeaderIcon name="sync" />
+              </Pressable>
+            </Link>
           ) : null}
           <Link href="/settings" asChild>
-            <Pressable accessibilityRole="button" style={styles.settingsButton}>
-              <Text style={styles.actionText}>Settings</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Settings" style={styles.headerButton}>
+              <HeaderIcon name="settings" />
             </Pressable>
           </Link>
         </View>
       </View>
-      {syncUrl && (syncMessage || conflicts > 0) ? (
-        <Text accessibilityLiveRegion="polite" style={styles.syncMessage}>
-          {conflicts > 0 ? `Sync conflicts: ${conflicts}. Local edits are kept. See the server version in the browser. ` : ''}
-          {syncMessage}
-        </Text>
-      ) : null}
       <View style={styles.mapPanel}>
         <Map
           style={[StyleSheet.absoluteFill, styles.mapViewport]}
@@ -379,36 +342,8 @@ function Reflo({ db, list, items: savedItems }: Project) {
   );
 }
 
-let projectPromise: Promise<Project> | undefined;
-function loadProject() {
-  projectPromise ??= (async () => {
-    const db = await openLocationDatabase();
-    try {
-      return { db, list: housesList, items: await listLocationItems(db, housesList.id) };
-    } catch (error) {
-      await db.closeAsync();
-      throw error;
-    }
-  })();
-  return projectPromise;
-}
-
 export default function MapScreen() {
-  const [project, setProject] = useState<Project>();
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    let active = true;
-    loadProject().then(
-      (result) => { if (active) setProject(result); },
-      () => {
-        projectPromise = undefined;
-        if (active) setLoadFailed(true);
-      },
-    );
-    return () => { active = false; };
-  }, [attempt]);
+  const { project, loadFailed, retry } = useHouseWorkspace();
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -417,10 +352,7 @@ export default function MapScreen() {
           {loadFailed ? (
             <>
               <Text style={styles.secondary}>Could not open saved locations.</Text>
-              <Pressable accessibilityRole="button" style={styles.primary} onPress={() => {
-                setLoadFailed(false);
-                setAttempt(attempt + 1);
-              }}>
+              <Pressable accessibilityRole="button" style={styles.primary} onPress={retry}>
                 <Text style={styles.primaryText}>Retry</Text>
               </Pressable>
             </>
@@ -433,13 +365,13 @@ export default function MapScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#f8f7f2' },
-  header: { paddingHorizontal: 20, paddingVertical: 8, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  headerActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 14 },
+  header: { paddingHorizontal: 20, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  headerTitles: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 12 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   brand: { color: '#17392d', fontSize: 32, fontWeight: '800' },
   housesLabel: { color: '#17392d', fontSize: 18, fontWeight: '800' },
-  settingsButton: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#e5ede5' },
+  headerButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: '#e5ede5' },
   actionText: { color: '#23493b', fontWeight: '700' },
-  syncMessage: { color: '#23493b', paddingHorizontal: 20, paddingBottom: 8 },
   mapPanel: { flex: 3, backgroundColor: '#dce5dc' },
   // Clip Android's native marker views before they can draw over adjacent panels.
   mapViewport: { overflow: 'hidden' },
