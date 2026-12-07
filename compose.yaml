@@ -1,0 +1,27 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: reflo
+      POSTGRES_USER: reflo
+      POSTGRES_PASSWORD: reflo_local
+    volumes:
+      - reflo-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "reflo", "-d", "reflo"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+  api:
+    build: ./sync
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://reflo:reflo_local@db:5432/reflo}
+      REFLO_WEB_ORIGINS: ${REFLO_WEB_ORIGINS:-http://127.0.0.1:5173,http://127.0.0.1:4173}
+      REFLO_DROP_FIRST_UPLOAD_RESPONSE: ${REFLO_DROP_FIRST_UPLOAD_RESPONSE:-0}
+    ports:
+      - "127.0.0.1:8787:8787"
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  reflo-data:

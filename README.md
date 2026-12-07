@@ -9,7 +9,8 @@ Reflo starts with an Android house-visit prototype. The first field test is to d
 | Mobile | Expo SDK 57, React Native and TypeScript |
 | Mobile maps | MapLibre React Native 11 and a tile source that permits offline downloads |
 | Local records | Expo SQLite for pins, notes and review scores |
-| Web | React, Vite and MapLibre GL JS when the Android workflow is proven |
+| Web sync proof | Static Houses client built with Vite |
+| Sync API | TypeScript API container and PostgreSQL |
 | Android builds | Expo development build, standalone preview APK and Google Play AAB |
 
 The Android prototype displays OpenFreeMap Liberty. Set `EXPO_PUBLIC_MAP_STYLE_URL` in a local Expo environment file or in the EAS build environment to override the style. Long-press the map or use **Drop a pin** to save a house. Tap its pin or list row to edit it. House records are stored on the device in SQLite.
@@ -38,4 +39,4 @@ For a cloud development build, sign in with `npx.cmd eas-cli@latest login` and l
 | Preview | `npx.cmd eas-cli@latest build -p android --profile preview` | Install a standalone APK and field-test without Metro |
 | Production | `npx.cmd eas-cli@latest build -p android --profile production` | Produce a signed AAB after setting up release credentials |
 
-The web app, sync, hosting and Play submission follow the Android field test. Keep test property data on-device during the prototype.
+The [local sync guide](sync/README.md) covers the standalone web client, API container, PostgreSQL, and Android emulator checks. Use synthetic listings in the local workspace.

@@ -1,5 +1,4 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 
 type House = {
@@ -15,9 +14,14 @@ type House = {
 };
 type Upload = { operationId: string; house: House };
 
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const page = await readFile(new URL('./index.html', import.meta.url));
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) throw new Error('DATABASE_URL is required');
+const pool = new pg.Pool({ connectionString: databaseUrl });
 const port = Number(process.env.PORT ?? 8787);
+const bindHost = process.env.BIND_HOST ?? '127.0.0.1';
+const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+const webOrigins = new Set((process.env.REFLO_WEB_ORIGINS ??
+  'http://127.0.0.1:5173,http://127.0.0.1:4173').split(',').map((origin) => origin.trim()).filter(Boolean));
 let dropResponse = process.env.REFLO_DROP_FIRST_UPLOAD_RESPONSE === '1';
 
 await pool.query(`
@@ -140,15 +144,22 @@ function json(response: ServerResponse, status: number, body: unknown) {
 
 createServer(async (request, response) => {
   try {
-    const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
-    if (!hosts.includes(request.headers.host ?? '') ||
-        (request.headers.origin && !hosts.some((host) => request.headers.origin === `http://${host}`))) {
+    if (!hosts.includes(request.headers.host ?? '')) {
       throw new HttpError(403, 'Use the local Reflo address');
     }
-    if (request.method === 'GET' && request.url === '/') {
-      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      response.end(page);
-      return;
+    response.setHeader('Vary', 'Origin');
+    const origin = request.headers.origin;
+    if (origin) {
+      if (!webOrigins.has(origin)) throw new HttpError(403, 'Web origin is not allowed');
+      response.setHeader('Access-Control-Allow-Origin', origin);
+      if (request.method === 'OPTIONS' && request.url?.startsWith('/api/')) {
+        response.writeHead(204, {
+          'Access-Control-Allow-Methods': 'GET, POST, PATCH',
+          'Access-Control-Allow-Headers': 'Content-Type',
+        });
+        response.end();
+        return;
+      }
     }
     if (request.method === 'GET' && request.url === '/api/houses') {
       const { rows } = await pool.query<{ document: House }>('SELECT document FROM houses ORDER BY id');
@@ -194,4 +205,4 @@ createServer(async (request, response) => {
       json(response, 500, { error: 'Local sync failed' });
     }
   }
-}).listen(port, '127.0.0.1', () => console.log(`Reflo sync at http://127.0.0.1:${port}`));
+}).listen(port, bindHost, () => console.log(`Reflo sync listening on ${bindHost}:${port}`));
