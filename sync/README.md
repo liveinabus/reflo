@@ -42,6 +42,6 @@ Use a checkout without a generated `android` directory so Expo generates the tes
 3. Force-stop Reflo, run `adb reverse --remove tcp:8787`, then relaunch to disconnect Android from the API and close any reused connection. Save an edit, force-stop and reopen, and verify the edit survived. From the repository root, set `$env:REFLO_DROP_FIRST_UPLOAD_RESPONSE = '1'` and run `docker compose up -d --force-recreate api`. Restore the reverse mapping while Reflo is open. The upload commits and loses its response. Verify Android retries and the browser shows exactly one edit with one revision increment. You can also use **Sync now** during a retry delay. Inspect revisions in [the local records endpoint](http://127.0.0.1:8787/api/houses). Run `Remove-Item Env:REFLO_DROP_FIRST_UPLOAD_RESPONSE` and recreate the API to reset the simulation.
 4. Repeat the disconnect procedure. Edit the same house on both surfaces and another house only on Android. Reconnect and verify the edited version remains visible on each surface for the conflict, while the other Android edit reaches the browser. Reopen the app and confirm the conflict and local note survive.
 
-Run the coordinator regression checks with `node --test tests/syncCoordinator.test.mjs` from `mobile` using Node 24 or newer.
+Run the sync regression checks with `node --test tests/*.test.mjs` from `mobile` using Node 24 or newer.
 
 The proof keeps conflicts pending on Android and leaves the server version in the browser.

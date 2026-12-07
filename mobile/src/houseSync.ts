@@ -11,18 +11,35 @@ export const syncUrl = configuredUrl && /^http:\/\/127\.0\.0\.1:\d+$/.test(confi
 
 export class TransientSyncError extends Error {}
 
-async function request(url: string, init?: RequestInit, timeoutMs = 10000) {
+async function request<T>(
+  url: string,
+  init: RequestInit,
+  consume: (response: Response) => T | Promise<T>,
+  timeoutMs = 10000,
+): Promise<T> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, { ...init, signal: controller.signal });
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timeout = setTimeout(() => {
+      reject(new TransientSyncError('Sync request timed out'));
+      controller.abort();
+    }, timeoutMs);
+  });
+  async function fetchAndConsume() {
+    let response: Response;
+    try {
+      response = await fetch(url, { ...init, signal: controller.signal });
+    } catch {
+      throw new TransientSyncError('Could not reach the server');
+    }
     if (response.status >= 500 || response.status === 408 || response.status === 429) {
       throw new TransientSyncError('Server temporarily unavailable');
     }
-    return response;
-  } catch (error) {
-    if (error instanceof TransientSyncError) throw error;
-    throw new TransientSyncError('Could not reach the server');
+    return consume(response);
+  }
+  try {
+    // Keep the deadline through body parsing even if abort does not settle a stalled read.
+    return await Promise.race([fetchAndConsume(), deadline]);
   } finally {
     clearTimeout(timeout);
   }
@@ -30,7 +47,7 @@ async function request(url: string, init?: RequestInit, timeoutMs = 10000) {
 
 export async function canReachSync(url: string) {
   try {
-    return (await request(`${url}/api/houses`, { method: 'HEAD' }, 1500)).ok;
+    return await request(`${url}/api/houses`, { method: 'HEAD' }, (response) => response.ok, 1500);
   } catch {
     return false;
   }
@@ -72,32 +89,38 @@ async function nextUpload(db: SQLiteDatabase) {
 export async function syncHouses(db: SQLiteDatabase, url: string) {
   for (let upload = await nextUpload(db); upload; upload = await nextUpload(db)) {
     const { syncId, operationId, payload } = upload;
-    const response = await request(`${url}/api/house-uploads`, {
+    const result = await request(`${url}/api/house-uploads`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload,
+    }, async (response) => {
+      if (response.status === 409) {
+        const { server } = await readResponse<{ server: SyncHouse | null }>(response);
+        if (server === undefined) throw new TransientSyncError('Incomplete conflict response');
+        return { server };
+      }
+      if (!response.ok) throw new Error('Upload failed');
+      const { revision } = await readResponse<{ revision: number }>(response);
+      if (!Number.isSafeInteger(revision) || revision < 1) throw new TransientSyncError('Invalid upload acknowledgement');
+      return { revision };
     });
-    if (response.status === 409) {
-      const { server } = await readResponse<{ server: SyncHouse | null }>(response);
-      if (server === undefined) throw new TransientSyncError('Incomplete conflict response');
+    if (result.server !== undefined) {
       await withLocationAccess(db, () => db.runAsync(
-        'UPDATE house_outbox SET conflict = ? WHERE syncId = ?', JSON.stringify(server), syncId,
+        'UPDATE house_outbox SET conflict = ? WHERE syncId = ?', JSON.stringify(result.server), syncId,
       ));
       continue;
     }
-    if (!response.ok) throw new Error('Upload failed');
-    const { revision } = await readResponse<{ revision: number }>(response);
-    if (!Number.isSafeInteger(revision) || revision < 1) throw new TransientSyncError('Invalid upload acknowledgement');
     await withLocationAccess(db, () => db.withExclusiveTransactionAsync(async (tx) => {
       await tx.runAsync(`
         UPDATE location_items SET revision = ?, pendingId = CASE WHEN pendingId = ? THEN NULL ELSE pendingId END
         WHERE syncId = ?
-      `, revision, operationId, syncId);
+      `, result.revision, operationId, syncId);
       await tx.runAsync('DELETE FROM house_outbox WHERE syncId = ?', syncId);
     }));
   }
 
-  const response = await request(`${url}/api/houses`);
-  if (!response.ok) throw new Error('Download failed');
-  const houses = await readResponse<SyncHouse[]>(response);
+  const houses = await request(`${url}/api/houses`, {}, (response) => {
+    if (!response.ok) throw new Error('Download failed');
+    return readResponse<SyncHouse[]>(response);
+  });
   await withLocationAccess(db, () => db.withExclusiveTransactionAsync(async (tx) => {
     for (const house of houses) {
       await tx.runAsync(`
