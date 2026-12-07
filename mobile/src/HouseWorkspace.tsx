@@ -1,19 +1,22 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type SetStateAction } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { countHouseConflicts, syncHouses, syncUrl } from './houseSync';
-import { listLocationItems, openLocationDatabase, type LocationItem } from './locationItems';
+import { canReachSync, countHouseConflicts, syncHouses, syncUrl, TransientSyncError } from './houseSync';
+import { listLocationItems, openLocationDatabase, saveLocationItem, type LocationItem, type LocationItemDetails } from './locationItems';
+import { withLocationAccess } from './locationAccess';
 import { housesList } from './locationLists';
+import { createSyncCoordinator } from './syncCoordinator';
 
 export type HouseProject = { db: SQLiteDatabase; items: LocationItem[] };
 type Workspace = {
   project?: HouseProject;
   loadFailed: boolean;
   retry: () => void;
-  setItems: (update: SetStateAction<LocationItem[]>) => void;
+  save: (coordinates: Pick<LocationItem, 'longitude' | 'latitude'>, details: LocationItemDetails, base?: LocationItem) => Promise<void>;
   syncing: boolean;
   syncMessage: string;
   conflicts: number;
-  sync: () => Promise<void>;
+  sync: () => void;
 };
 const WorkspaceContext = createContext<Workspace | null>(null);
 
@@ -38,7 +41,7 @@ export function HouseWorkspaceProvider({ children }: { children: ReactNode }) {
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState('');
   const [conflicts, setConflicts] = useState(0);
-  const syncPending = useRef(false);
+  const coordinator = useRef<ReturnType<typeof createSyncCoordinator> | null>(null);
   const db = project?.db;
 
   useEffect(() => {
@@ -54,14 +57,44 @@ export function HouseWorkspaceProvider({ children }: { children: ReactNode }) {
   }, [attempt]);
 
   useEffect(() => {
-    if (!syncUrl || !db) return;
-    let active = true;
-    void countHouseConflicts(db).then((count) => {
-      if (active && !syncPending.current) setConflicts(count);
-    }).catch(() => {
-      if (active && !syncPending.current) setSyncMessage('Could not read sync status.');
-    });
-    return () => { active = false; };
+    const url = syncUrl;
+    if (!url || !db) return;
+    let mounted = true;
+    const scheduler = createSyncCoordinator(async () => {
+      setSyncing(true);
+      setSyncMessage('');
+      try {
+        await syncHouses(db, url);
+        await withLocationAccess(db, async () => {
+          const items = await listLocationItems(db, housesList.id);
+          const count = await countHouseConflicts(db);
+          if (!mounted) return;
+          setProject({ db, items });
+          setConflicts(count);
+          setSyncMessage(count ? '' : 'Sync complete.');
+        });
+        return false;
+      } catch (error) {
+        const count = await withLocationAccess(db, () => countHouseConflicts(db)).catch(() => undefined);
+        if (mounted) {
+          if (count !== undefined) setConflicts(count);
+          setSyncMessage('Sync failed. Saved edits are still on this device. Try Sync now again.');
+        }
+        return error instanceof TransientSyncError;
+      } finally {
+        if (mounted) setSyncing(false);
+      }
+    }, () => canReachSync(url));
+
+    coordinator.current = scheduler;
+    scheduler.setActive(AppState.currentState === 'active' || AppState.currentState === null);
+    const subscription = AppState.addEventListener('change', (state) => scheduler.setActive(state === 'active'));
+    return () => {
+      subscription.remove();
+      mounted = false;
+      scheduler.setActive(false);
+      coordinator.current = null;
+    };
   }, [db]);
 
   function retry() {
@@ -69,36 +102,24 @@ export function HouseWorkspaceProvider({ children }: { children: ReactNode }) {
     setAttempt((current) => current + 1);
   }
 
-  function setItems(update: SetStateAction<LocationItem[]>) {
-    setProject((current) => current && {
-      ...current,
-      items: typeof update === 'function' ? update(current.items) : update,
+  const save: Workspace['save'] = async (coordinates, details, base) => {
+    if (!db) throw new Error('Saved locations are unavailable');
+    await withLocationAccess(db, async () => {
+      const item = await saveLocationItem(db, housesList, coordinates, details, base);
+      setProject((current) => current && {
+        ...current,
+        items: base ? current.items.map((row) => row.id === item.id ? item : row) : [item, ...current.items],
+      });
     });
-  }
+    coordinator.current?.saved();
+  };
 
-  async function sync() {
-    if (!syncUrl || !db || syncPending.current) return;
-    syncPending.current = true;
-    setSyncing(true);
-    setSyncMessage('');
-    try {
-      await syncHouses(db, syncUrl);
-      setItems(await listLocationItems(db, housesList.id));
-      const count = await countHouseConflicts(db);
-      setConflicts(count);
-      setSyncMessage(count ? '' : 'Sync complete.');
-    } catch {
-      const count = await countHouseConflicts(db).catch(() => undefined);
-      if (count !== undefined) setConflicts(count);
-      setSyncMessage('Sync failed. Saved edits are still on this device. Try Sync now again.');
-    } finally {
-      syncPending.current = false;
-      setSyncing(false);
-    }
+  function sync() {
+    coordinator.current?.syncNow();
   }
 
   return (
-    <WorkspaceContext.Provider value={{ project, loadFailed, retry, setItems, syncing, syncMessage, conflicts, sync }}>
+    <WorkspaceContext.Provider value={{ project, loadFailed, retry, save, syncing, syncMessage, conflicts, sync }}>
       {children}
     </WorkspaceContext.Provider>
   );
