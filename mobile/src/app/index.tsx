@@ -10,6 +10,7 @@ import { MinimumScoreSlider } from '../MinimumScoreSlider';
 import { listLocationItems, openLocationDatabase, saveLocationItem, type LocationItem, type LocationItemDetails } from '../locationItems';
 import { accessRoadCriterion, formatCriterion, getChoiceOption, housesList, visitStatusCriterion, type LocationList } from '../locationLists';
 import { acquireLocationFix, isLowConfidence } from '../locationFix';
+import { countHouseConflicts, syncHouses, syncUrl } from '../houseSync';
 
 const mapStyleUrl = process.env.EXPO_PUBLIC_MAP_STYLE_URL?.trim()
   || 'https://tiles.openfreemap.org/styles/liberty';
@@ -48,6 +49,10 @@ function Reflo({ db, list, items: savedItems }: Project) {
     return typeof score === 'number' ? score >= filters.minimumAccessScore : filters.includeUnknownAccess;
   });
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState('');
+  const [conflicts, setConflicts] = useState(0);
+  const syncPending = useRef(false);
   const [adding, setAdding] = useState(false);
   const [basemapUnavailable, setBasemapUnavailable] = useState(false);
   const [position, setPosition] = useState<LngLat | null>(null);
@@ -64,11 +69,13 @@ function Reflo({ db, list, items: savedItems }: Project) {
   });
 
   function addItem(coordinate: LngLat) {
+    if (syncPending.current) return;
     setAdding(false);
     setEditor({ coordinate });
   }
 
   function editItem(item: LocationItem) {
+    if (syncPending.current) return;
     const coordinate: LngLat = [item.longitude, item.latitude];
     setAdding(false);
     camera.current?.easeTo({ center: coordinate, zoom: 15, duration: 250 });
@@ -83,6 +90,38 @@ function Reflo({ db, list, items: savedItems }: Project) {
       ? current.map((existing) => existing.id === item.id ? item : existing)
       : [item, ...current]);
     setEditor(null);
+  }
+
+  useEffect(() => {
+    if (!syncUrl) return;
+    let active = true;
+    void countHouseConflicts(db).then((count) => {
+      if (active) setConflicts(count);
+    }).catch(() => {
+      if (active) setSyncMessage('Could not read sync status.');
+    });
+    return () => { active = false; };
+  }, [db]);
+
+  async function sync() {
+    if (!syncUrl || editor || syncPending.current) return;
+    syncPending.current = true;
+    setSyncing(true);
+    setSyncMessage('');
+    try {
+      await syncHouses(db, syncUrl);
+      setItems(await listLocationItems(db, list.id));
+      const count = await countHouseConflicts(db);
+      setConflicts(count);
+      setSyncMessage(count ? '' : 'Sync complete.');
+    } catch {
+      const count = await countHouseConflicts(db).catch(() => undefined);
+      if (count !== undefined) setConflicts(count);
+      setSyncMessage('Sync failed. Saved edits are still on this device. Try Sync again.');
+    } finally {
+      syncPending.current = false;
+      setSyncing(false);
+    }
   }
 
   async function findMyLocation() {
@@ -137,6 +176,11 @@ function Reflo({ db, list, items: savedItems }: Project) {
         <Text accessibilityRole="header" style={styles.brand}>Reflo</Text>
         <View style={styles.headerActions}>
           <Text accessibilityRole="header" style={styles.housesLabel}>{list.label}</Text>
+          {syncUrl ? (
+            <Pressable accessibilityRole="button" disabled={syncing} style={styles.settingsButton} onPress={sync}>
+              <Text style={styles.actionText}>{syncing ? 'Syncing…' : 'Sync'}</Text>
+            </Pressable>
+          ) : null}
           <Link href="/settings" asChild>
             <Pressable accessibilityRole="button" style={styles.settingsButton}>
               <Text style={styles.actionText}>Settings</Text>
@@ -144,6 +188,12 @@ function Reflo({ db, list, items: savedItems }: Project) {
           </Link>
         </View>
       </View>
+      {syncUrl && (syncMessage || conflicts > 0) ? (
+        <Text accessibilityLiveRegion="polite" style={styles.syncMessage}>
+          {conflicts > 0 ? `Sync conflicts: ${conflicts}. Local edits are kept. See the server version in the browser. ` : ''}
+          {syncMessage}
+        </Text>
+      ) : null}
       <View style={styles.mapPanel}>
         <Map
           style={[StyleSheet.absoluteFill, styles.mapViewport]}
@@ -389,6 +439,7 @@ const styles = StyleSheet.create({
   housesLabel: { color: '#17392d', fontSize: 18, fontWeight: '800' },
   settingsButton: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#e5ede5' },
   actionText: { color: '#23493b', fontWeight: '700' },
+  syncMessage: { color: '#23493b', paddingHorizontal: 20, paddingBottom: 8 },
   mapPanel: { flex: 3, backgroundColor: '#dce5dc' },
   // Clip Android's native marker views before they can draw over adjacent panels.
   mapViewport: { overflow: 'hidden' },

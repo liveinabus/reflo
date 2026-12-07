@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reflo · Houses</title>
+  <style>
+    body { font: 1rem system-ui; margin: 0; color: #17392d; background: #f8f7f2; }
+    main { max-width: 46rem; margin: 3rem auto; padding: 0 1rem; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+    article { background: white; border: 1px solid #d5ded6; border-radius: .75rem; padding: 1rem; margin: 1rem 0; }
+    h2 { margin: 0; overflow-wrap: anywhere; }
+    p { overflow-wrap: anywhere; }
+    textarea, button { font: inherit; }
+    textarea { box-sizing: border-box; display: block; width: 100%; margin: .4rem 0; padding: .5rem; }
+    button { border: 0; border-radius: .5rem; padding: .6rem 1rem; color: white; background: #1b543e; cursor: pointer; }
+  </style>
+</head>
+<body>
+<main>
+  <header><h1>Houses</h1><button id="refresh" type="button">Refresh</button></header>
+  <p id="status" role="status"></p>
+  <div id="houses"></div>
+</main>
+<template id="house">
+  <article>
+    <h2></h2>
+    <p class="details"></p>
+    <p class="listing"></p>
+    <form>
+      <label>Notes<textarea name="notes" rows="3"></textarea></label>
+      <button>Save note</button>
+      <span role="status"></span>
+    </form>
+  </article>
+</template>
+<script type="module">
+  const houses = document.querySelector('#houses');
+  const status = document.querySelector('#status');
+  const template = document.querySelector('#house');
+  const visitLabels = { shortlisted: 'Shortlisted', 'to-visit': 'To visit', visited: 'Visited', 'ruled-out': 'Ruled out' };
+
+  function renderHouse(house) {
+    const article = template.content.cloneNode(true);
+    article.querySelector('h2').textContent = house.name;
+    const visit = visitLabels[house.criteria.visitStatus] ?? 'Unset';
+    const score = house.criteria.accessScore;
+    article.querySelector('.details').textContent =
+      `${house.latitude}, ${house.longitude} · ${visit} · Access road ${score ?? 'unknown'}${score == null ? '' : '/10'}`;
+    const listing = article.querySelector('.listing');
+    if (house.listingUrl) listing.textContent = house.listingUrl;
+    else listing.remove();
+    const form = article.querySelector('form');
+    const notes = form.elements.notes;
+    const message = form.querySelector('[role=status]');
+    const button = form.querySelector('button');
+    notes.value = house.notes;
+    let revision = house.revision;
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      button.disabled = true;
+      try {
+        const response = await fetch(`/api/houses/${house.syncId}/note`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ notes: notes.value, revision }),
+        });
+        if (response.status === 409) {
+          message.textContent = 'This house changed. Copy your note before refreshing.';
+          return;
+        }
+        if (!response.ok) throw new Error('Save failed');
+        revision = (await response.json()).revision;
+        message.textContent = 'Saved.';
+      } catch {
+        message.textContent = 'Could not save. Try again.';
+      } finally {
+        button.disabled = false;
+      }
+    });
+    return article;
+  }
+
+  async function refresh() {
+    try {
+      const response = await fetch('/api/houses');
+      if (!response.ok) throw new Error('Load failed');
+      const records = await response.json();
+      houses.replaceChildren(...records.map(renderHouse));
+      status.textContent = records.length ? '' : 'Sync a saved house from Android to see it here.';
+    } catch {
+      status.textContent = 'Could not load houses. Try Refresh.';
+    }
+  }
+  document.querySelector('#refresh').addEventListener('click', refresh);
+  void refresh();
+</script>
+</body>
+</html>
