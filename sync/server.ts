@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import pg from 'pg';
+import { createRemoteJWKSet, errors, jwtVerify } from 'jose';
 
 type House = {
   syncId: string;
@@ -17,6 +18,8 @@ type Upload = { operationId: string; house: House };
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error('DATABASE_URL is required');
 const pool = new pg.Pool({ connectionString: databaseUrl });
+const issuer = process.env.REFLO_OIDC_ISSUER ?? 'http://127.0.0.1:8080/realms/reflo';
+const jwks = createRemoteJWKSet(new URL(process.env.REFLO_OIDC_JWKS ?? `${issuer}/protocol/openid-connect/certs`));
 const port = Number(process.env.PORT ?? 8787);
 const bindHost = process.env.BIND_HOST ?? '127.0.0.1';
 const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
@@ -25,16 +28,34 @@ const webOrigins = new Set((process.env.REFLO_WEB_ORIGINS ??
 let dropResponse = process.env.REFLO_DROP_FIRST_UPLOAD_RESPONSE === '1';
 
 await pool.query(`
-  CREATE TABLE IF NOT EXISTS houses (
-    id text PRIMARY KEY,
-    document jsonb NOT NULL
+  CREATE TABLE IF NOT EXISTS workspace_members (
+    issuer text NOT NULL,
+    subject text NOT NULL,
+    workspace_id uuid NOT NULL,
+    PRIMARY KEY (issuer, subject)
   );
-  CREATE TABLE IF NOT EXISTS house_uploads (
-    operation_id text PRIMARY KEY,
+  CREATE TABLE IF NOT EXISTS workspace_houses (
+    workspace_id uuid NOT NULL,
+    id text NOT NULL,
     document jsonb NOT NULL,
-    revision integer NOT NULL
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE TABLE IF NOT EXISTS workspace_house_uploads (
+    workspace_id uuid NOT NULL,
+    operation_id text NOT NULL,
+    document jsonb NOT NULL,
+    revision integer NOT NULL,
+    PRIMARY KEY (workspace_id, operation_id)
   );
 `);
+if (process.env.REFLO_LOCAL_FIXTURES === '1') {
+  await pool.query(`
+    INSERT INTO workspace_members VALUES
+      ($1, '11111111-1111-4111-8111-111111111111', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'),
+      ($1, '22222222-2222-4222-8222-222222222222', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')
+    ON CONFLICT DO NOTHING
+  `, [issuer]);
+}
 
 class HttpError extends Error {
   status: number;
@@ -42,6 +63,28 @@ class HttpError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+async function authorize(request: IncomingMessage) {
+  const token = request.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1];
+  if (!token) throw new HttpError(401, 'Sign in required');
+  let subject: string | undefined;
+  try {
+    const { payload } = await jwtVerify(token, jwks, {
+      issuer, audience: 'reflo-sync', algorithms: ['RS256'], requiredClaims: ['sub', 'exp'],
+    });
+    subject = payload.sub;
+  } catch (error) {
+    if (error instanceof errors.JWKSTimeout || error instanceof TypeError) {
+      throw new HttpError(503, 'Sign-in provider unavailable');
+    }
+    throw new HttpError(401, 'Session expired or invalid');
+  }
+  const { rows } = await pool.query<{ workspace_id: string }>(
+    'SELECT workspace_id FROM workspace_members WHERE issuer = $1 AND subject = $2', [issuer, subject],
+  );
+  if (!rows[0] || !subject) throw new HttpError(403, 'Workspace invitation required');
+  return { accountId: subject, workspaceId: rows[0].workspace_id };
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -108,31 +151,33 @@ async function withWrite<T>(write: (client: pg.PoolClient) => Promise<T>) {
   }
 }
 
-async function getHouse(client: pg.PoolClient, id: string) {
-  const result = await client.query<{ document: House }>('SELECT document FROM houses WHERE id = $1', [id]);
+async function getHouse(client: pg.PoolClient, workspaceId: string, id: string) {
+  const result = await client.query<{ document: House }>(
+    'SELECT document FROM workspace_houses WHERE workspace_id = $1 AND id = $2', [workspaceId, id],
+  );
   return result.rows[0]?.document ?? null;
 }
 
-async function upload({ operationId, house }: Upload) {
+async function upload(workspaceId: string, { operationId, house }: Upload) {
   return withWrite(async (client) => {
     const serialized = JSON.stringify(house);
     const receipt = await client.query<{ same: boolean; revision: number }>(
-      'SELECT document = $2::jsonb AS same, revision FROM house_uploads WHERE operation_id = $1',
-      [operationId, serialized],
+      'SELECT document = $3::jsonb AS same, revision FROM workspace_house_uploads WHERE workspace_id = $1 AND operation_id = $2',
+      [workspaceId, operationId, serialized],
     );
     if (receipt.rows[0]) {
       if (!receipt.rows[0].same) throw new HttpError(400, 'Operation ID already used for a different edit');
       return { revision: receipt.rows[0].revision, committed: false } as const;
     }
 
-    const server = await getHouse(client, house.syncId);
+    const server = await getHouse(client, workspaceId, house.syncId);
     if ((server?.revision ?? 0) !== house.revision) return { server } as const;
     const revision = house.revision + 1;
     await client.query(`
-      INSERT INTO houses (id, document) VALUES ($1, $2)
-      ON CONFLICT (id) DO UPDATE SET document = excluded.document
-    `, [house.syncId, JSON.stringify({ ...house, revision })]);
-    await client.query('INSERT INTO house_uploads VALUES ($1, $2, $3)', [operationId, serialized, revision]);
+      INSERT INTO workspace_houses (workspace_id, id, document) VALUES ($1, $2, $3)
+      ON CONFLICT (workspace_id, id) DO UPDATE SET document = excluded.document
+    `, [workspaceId, house.syncId, JSON.stringify({ ...house, revision })]);
+    await client.query('INSERT INTO workspace_house_uploads VALUES ($1, $2, $3, $4)', [workspaceId, operationId, serialized, revision]);
     return { revision, committed: true } as const;
   });
 }
@@ -155,23 +200,32 @@ createServer(async (request, response) => {
       if (request.method === 'OPTIONS' && request.url?.startsWith('/api/')) {
         response.writeHead(204, {
           'Access-Control-Allow-Methods': 'GET, POST, PATCH',
-          'Access-Control-Allow-Headers': 'Content-Type',
+          'Access-Control-Allow-Headers': 'Authorization, Content-Type',
         });
         response.end();
         return;
       }
     }
-    if (request.method === 'HEAD' && request.url === '/api/houses') {
+    if (request.method === 'HEAD' && request.url === '/health') {
       response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
       return;
     }
+    if (!request.url?.startsWith('/api/')) throw new HttpError(404, 'Not found');
+    const session = await authorize(request);
+    const { workspaceId } = session;
+    if (request.method === 'GET' && request.url === '/api/session') {
+      json(response, 200, session);
+      return;
+    }
     if (request.method === 'GET' && request.url === '/api/houses') {
-      const { rows } = await pool.query<{ document: House }>('SELECT document FROM houses ORDER BY id');
+      const { rows } = await pool.query<{ document: House }>(
+        'SELECT document FROM workspace_houses WHERE workspace_id = $1 ORDER BY id', [workspaceId],
+      );
       json(response, 200, rows.map(({ document }) => document));
       return;
     }
     if (request.method === 'POST' && request.url === '/api/house-uploads') {
-      const result = await upload(parseUpload(await readJson(request)));
+      const result = await upload(workspaceId, parseUpload(await readJson(request)));
       if ('server' in result) {
         json(response, 409, { server: result.server });
       } else if (result.committed && dropResponse) {
@@ -190,11 +244,12 @@ createServer(async (request, response) => {
       }
       const { notes, revision } = body;
       const result = await withWrite(async (client) => {
-        const house = await getHouse(client, noteRoute[1]);
+        const house = await getHouse(client, workspaceId, noteRoute[1]);
         if (!house) throw new HttpError(404, 'House not found');
         if (house.revision !== revision) return { server: house } as const;
         const saved = { ...house, notes, revision: revision + 1 };
-        await client.query('UPDATE houses SET document = $2 WHERE id = $1', [house.syncId, JSON.stringify(saved)]);
+        await client.query('UPDATE workspace_houses SET document = $3 WHERE workspace_id = $1 AND id = $2',
+          [workspaceId, house.syncId, JSON.stringify(saved)]);
         return { saved } as const;
       });
       if ('server' in result) json(response, 409, { server: result.server });

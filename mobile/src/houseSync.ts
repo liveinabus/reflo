@@ -10,6 +10,7 @@ const configuredUrl = process.env.EXPO_PUBLIC_REFLO_SYNC_URL?.trim();
 export const syncUrl = configuredUrl && /^http:\/\/127\.0\.0\.1:\d+$/.test(configuredUrl) ? configuredUrl : undefined;
 
 export class TransientSyncError extends Error {}
+export class SyncSessionError extends Error {}
 
 async function request<T>(
   url: string,
@@ -35,6 +36,7 @@ async function request<T>(
     if (response.status >= 500 || response.status === 408 || response.status === 429) {
       throw new TransientSyncError('Server temporarily unavailable');
     }
+    if (response.status === 401 || response.status === 403) throw new SyncSessionError('Sign in required');
     return consume(response);
   }
   try {
@@ -47,7 +49,7 @@ async function request<T>(
 
 export async function canReachSync(url: string) {
   try {
-    return await request(`${url}/api/houses`, { method: 'HEAD' }, (response) => response.ok, 1500);
+    return await request(`${url}/health`, { method: 'HEAD' }, (response) => response.ok, 1500);
   } catch {
     return false;
   }
@@ -59,6 +61,17 @@ async function readResponse<T>(response: Response): Promise<T> {
   } catch {
     throw new TransientSyncError('Incomplete sync response');
   }
+}
+
+export async function getSyncMembership(url: string, token: string) {
+  const membership = await request(`${url}/api/session`, { headers: { Authorization: `Bearer ${token}` } }, (response) => {
+    if (!response.ok) throw new SyncSessionError('Could not sign in');
+    return readResponse<{ accountId: string; workspaceId: string }>(response);
+  });
+  if (![membership.accountId, membership.workspaceId].every((id) => typeof id === 'string' && id.length > 0)) {
+    throw new SyncSessionError('Invalid local workspace');
+  }
+  return membership;
 }
 
 export async function countHouseConflicts(db: SQLiteDatabase) {
@@ -86,11 +99,26 @@ async function nextUpload(db: SQLiteDatabase) {
   return upload as OutboxEntry | null;
 }
 
-export async function syncHouses(db: SQLiteDatabase, url: string) {
-  for (let upload = await nextUpload(db); upload; upload = await nextUpload(db)) {
+const runs = new WeakMap<SQLiteDatabase, Promise<void>>();
+
+export async function syncHouses(db: SQLiteDatabase, url: string, token: string, canContinue = () => true) {
+  const run = (runs.get(db) ?? Promise.resolve()).catch(() => undefined).then(() => {
+    if (canContinue()) return runSync(db, url, token, canContinue);
+  });
+  runs.set(db, run);
+  try {
+    await run;
+  } finally {
+    if (runs.get(db) === run) runs.delete(db);
+  }
+}
+
+async function runSync(db: SQLiteDatabase, url: string, token: string, canContinue: () => boolean) {
+  const headers = { Authorization: `Bearer ${token}` };
+  for (let upload = await nextUpload(db); upload && canContinue(); upload = await nextUpload(db)) {
     const { syncId, operationId, payload } = upload;
     const result = await request(`${url}/api/house-uploads`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload,
+      method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: payload,
     }, async (response) => {
       if (response.status === 409) {
         const { server } = await readResponse<{ server: SyncHouse | null }>(response);
@@ -117,7 +145,8 @@ export async function syncHouses(db: SQLiteDatabase, url: string) {
     }));
   }
 
-  const houses = await request(`${url}/api/houses`, {}, (response) => {
+  if (!canContinue()) return;
+  const houses = await request(`${url}/api/houses`, { headers }, (response) => {
     if (!response.ok) throw new Error('Download failed');
     return readResponse<SyncHouse[]>(response);
   });

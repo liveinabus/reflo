@@ -1,11 +1,12 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { canReachSync, countHouseConflicts, syncHouses, syncUrl, TransientSyncError } from './houseSync';
+import { canReachSync, countHouseConflicts, syncHouses, SyncSessionError, syncUrl, TransientSyncError } from './houseSync';
 import { listLocationItems, openLocationDatabase, saveLocationItem, type LocationItem, type LocationItemDetails } from './locationItems';
 import { withLocationAccess } from './locationAccess';
 import { housesList } from './locationLists';
 import { createSyncCoordinator } from './syncCoordinator';
+import { useLocalSession } from './LocalSession';
 
 export type HouseProject = { db: SQLiteDatabase; items: LocationItem[] };
 type Workspace = {
@@ -20,21 +21,22 @@ type Workspace = {
 };
 const WorkspaceContext = createContext<Workspace | null>(null);
 
-let projectPromise: Promise<HouseProject> | undefined;
-function loadProject() {
-  projectPromise ??= (async () => {
-    const db = await openLocationDatabase();
-    try {
-      return { db, items: await listLocationItems(db, housesList.id) };
-    } catch (error) {
-      await db.closeAsync();
-      throw error;
-    }
-  })();
-  return projectPromise;
+const databases = new Map<string, Promise<SQLiteDatabase>>();
+async function loadProject(name: string) {
+  const pending = databases.get(name) ?? openLocationDatabase(name);
+  databases.set(name, pending);
+  const db = await pending;
+  return withLocationAccess(db, async () => ({ db, items: await listLocationItems(db, housesList.id) }));
 }
 
 export function HouseWorkspaceProvider({ children }: { children: ReactNode }) {
+  const { session, ready } = useLocalSession();
+  const name = session?.databaseName ?? 'reflo.db';
+  return ready ? <HouseWorkspace key={name} name={name}>{children}</HouseWorkspace> : null;
+}
+
+function HouseWorkspace({ children, name }: { children: ReactNode; name: string }) {
+  const { token, expire } = useLocalSession();
   const [project, setProject] = useState<HouseProject>();
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -46,25 +48,25 @@ export function HouseWorkspaceProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    loadProject().then(
+    loadProject(name).then(
       (result) => { if (active) setProject(result); },
       () => {
-        projectPromise = undefined;
+        databases.delete(name);
         if (active) setLoadFailed(true);
       },
     );
     return () => { active = false; };
-  }, [attempt]);
+  }, [attempt, name]);
 
   useEffect(() => {
     const url = syncUrl;
-    if (!url || !db) return;
+    if (!url || !db || !token) return;
     let mounted = true;
     const scheduler = createSyncCoordinator(async () => {
       setSyncing(true);
       setSyncMessage('');
       try {
-        await syncHouses(db, url);
+        await syncHouses(db, url, token, () => mounted);
         await withLocationAccess(db, async () => {
           const items = await listLocationItems(db, housesList.id);
           const count = await countHouseConflicts(db);
@@ -75,6 +77,10 @@ export function HouseWorkspaceProvider({ children }: { children: ReactNode }) {
         });
         return false;
       } catch (error) {
+        if (error instanceof SyncSessionError) {
+          if (mounted) expire(token);
+          return false;
+        }
         const count = await withLocationAccess(db, () => countHouseConflicts(db)).catch(() => undefined);
         if (mounted) {
           if (count !== undefined) setConflicts(count);
@@ -95,7 +101,7 @@ export function HouseWorkspaceProvider({ children }: { children: ReactNode }) {
       scheduler.setActive(false);
       coordinator.current = null;
     };
-  }, [db]);
+  }, [db, expire, token]);
 
   function retry() {
     setLoadFailed(false);
@@ -119,7 +125,7 @@ export function HouseWorkspaceProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <WorkspaceContext.Provider value={{ project, loadFailed, retry, save, syncing, syncMessage, conflicts, sync }}>
+    <WorkspaceContext.Provider value={{ project, loadFailed, retry, save, syncing: Boolean(token && syncing), syncMessage, conflicts, sync }}>
       {children}
     </WorkspaceContext.Provider>
   );
