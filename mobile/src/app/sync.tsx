@@ -1,43 +1,14 @@
 import { Redirect } from 'expo-router';
-import { AuthRequest, exchangeCodeAsync, fetchDiscoveryAsync } from 'expo-auth-session';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useHouseWorkspace } from '../HouseWorkspace';
 import { syncUrl } from '../houseSync';
-import { oidcIssuer, oidcRedirect, useLocalSession } from '../LocalSession';
+import { useLocalSession } from '../LocalSession';
 
 function AccountControls() {
-  const { accept, session, signOut, token } = useLocalSession();
+  const { session, signIn, signingIn, signInError, signOut, token } = useLocalSession();
   const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  async function signIn() {
-    if (busy) return;
-    setBusy(true);
-    setMessage('');
-    try {
-      const discovery = await fetchDiscoveryAsync(oidcIssuer);
-      const request = new AuthRequest({
-        clientId: 'reflo-android', redirectUri: oidcRedirect, scopes: ['openid'], usePKCE: true,
-        extraParams: { prompt: 'login' },
-      });
-      const result = await request.promptAsync(discovery);
-      if (result.type !== 'success') {
-        if (result.type === 'error') setMessage('Could not sign in. Try again.');
-        return;
-      }
-      if (!request.codeVerifier) throw new Error('Missing PKCE verifier');
-      const response = await exchangeCodeAsync({
-        clientId: 'reflo-android', code: result.params.code, redirectUri: oidcRedirect,
-        extraParams: { code_verifier: request.codeVerifier },
-      }, discovery);
-      await accept(response.accessToken, Date.now() + (response.expiresIn ?? 0) * 1000);
-    } catch {
-      setMessage('Could not sign in to a local workspace. Try again.');
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
     <View style={styles.account}>
@@ -50,11 +21,11 @@ function AccountControls() {
           <Text style={styles.buttonText}>Sign out</Text>
         </Pressable>
       ) : (
-        <Pressable accessibilityRole="button" disabled={busy} onPress={signIn} style={styles.button}>
-          <Text style={styles.buttonText}>{busy ? 'Signing in…' : 'Sign in'}</Text>
+        <Pressable accessibilityRole="button" disabled={signingIn} onPress={signIn} style={styles.button}>
+          <Text style={styles.buttonText}>{signingIn ? 'Signing in…' : 'Sign in'}</Text>
         </Pressable>
       )}
-      {message ? <Text accessibilityLiveRegion="polite" style={styles.message}>{message}</Text> : null}
+      {message || signInError ? <Text accessibilityLiveRegion="polite" style={styles.message}>{message || signInError}</Text> : null}
     </View>
   );
 }
