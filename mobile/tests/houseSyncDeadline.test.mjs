@@ -72,7 +72,7 @@ test('a stalled upload body ends the run and preserves its operation for retry',
   const scheduler = createSyncCoordinator(async () => {
     const outcome = ++runs === 1 ? firstRun : retried;
     try {
-      await syncHouses(db, url);
+      await syncHouses(db, url, 'test-token');
       outcome.resolve(null);
       return false;
     } catch (error) {

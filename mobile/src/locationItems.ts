@@ -73,8 +73,8 @@ async function initializeHouses(tx: SQLiteDatabase) {
   }
 }
 
-export async function openLocationDatabase() {
-  const db = await openDatabaseAsync('reflo.db');
+export async function openLocationDatabase(name = 'reflo.db') {
+  const db = await openDatabaseAsync(name);
   try {
     await db.execAsync('PRAGMA journal_mode = WAL');
     await initializeLocationDatabase(db);

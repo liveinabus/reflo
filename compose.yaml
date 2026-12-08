@@ -18,10 +18,20 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgresql://reflo:reflo_local@db:5432/reflo}
       REFLO_WEB_ORIGINS: ${REFLO_WEB_ORIGINS:-http://127.0.0.1:5173,http://127.0.0.1:4173}
       REFLO_DROP_FIRST_UPLOAD_RESPONSE: ${REFLO_DROP_FIRST_UPLOAD_RESPONSE:-0}
+      REFLO_OIDC_ISSUER: http://127.0.0.1:8080/realms/reflo
+      REFLO_OIDC_JWKS: http://oidc:8080/realms/reflo/protocol/openid-connect/certs
+      REFLO_LOCAL_FIXTURES: "1"
     ports:
       - "127.0.0.1:8787:8787"
     depends_on:
       db:
         condition: service_healthy
+  oidc:
+    image: quay.io/keycloak/keycloak:26.4.7
+    command: ["start-dev", "--import-realm", "--hostname=http://127.0.0.1:8080"]
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./sync/oidc/reflo-realm.json:/opt/keycloak/data/import/reflo-realm.json:ro
 volumes:
   reflo-data:

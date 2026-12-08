@@ -8,6 +8,7 @@ module.exports = ({ config }) => {
   const localConfig = {
     ...config,
     name: 'Reflo Sync Test',
+    scheme: 'reflo-sync-test',
     android: { ...config.android, package: 'nl.reflo.app.emulatortest' },
   };
   const withManifest = withAndroidManifest(localConfig, (config) => {

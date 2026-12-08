@@ -1,25 +1,25 @@
 # Local Android and browser sync
 
-Use an Android emulator with synthetic houses. The local build has a separate package and SQLite database from the regular Reflo app. It syncs on launch, on foreground return, after saves, and when its local API becomes reachable again. Open **Sync** for progress and results or use **Sync now** to retry immediately.
+Use an Android emulator with synthetic houses. This proof uses a local Keycloak realm for OIDC authorization code with PKCE. The API verifies bearer tokens with jose and resolves workspace membership in PostgreSQL. Web uses oidc-client-ts. Android uses Expo AuthSession and SecureStore. Hosted provider selection is a follow-up.
 
 ## Start the local services
 
 From the repository root in PowerShell, with Docker running and Node 24 or newer installed:
 
 ```powershell
-docker compose up -d --build
+docker compose -p reflo-i28 up -d --build
 Set-Location web
 npm.cmd ci
 npm.cmd run dev
 ```
 
-Open [Houses](http://127.0.0.1:5173/) in the desktop browser. The API is published on loopback at port 8787. PostgreSQL uses a private Compose network and a named volume that persists across container recreation and `docker compose down`.
+Open [Houses](http://127.0.0.1:5173/) and choose **Sign in**. Keycloak imports two synthetic invited users, `alice` with password `alice-reflo-test` and `bob` with password `bob-reflo-test`. Each has a separate workspace. The OIDC provider and API are published on loopback at ports 8080 and 8787. PostgreSQL uses a private network and persistent volume. Stop the test stack with `docker compose -p reflo-i28 down` to reuse the volume next time.
 
 ## Build and configure the components
 
 - **Web** — Run `npm.cmd run build` in `web` to produce the static site in `web/dist`. Set `VITE_REFLO_API_URL` before starting Vite or building the site to select an API base URL. The default is `http://127.0.0.1:8787`. Run `npm.cmd run preview` to serve the built site locally on port 4173.
-- **API** — Run `docker build -t reflo-sync-api ./sync` from the repository root to build the API image independently. At runtime, supply `DATABASE_URL` with a PostgreSQL connection string and publish the API port only on loopback for this proof. Set `REFLO_WEB_ORIGINS` to a comma-separated list of exact browser origins when using a different local web address.
-- **PostgreSQL** — Use the Compose database or set `DATABASE_URL` to a PostgreSQL instance reachable from the API container and run `docker compose up -d --build --no-deps api`. The API initializes its tables on startup.
+- **API** — Run `docker build -t reflo-sync-api ./sync` from the repository root to build the API image independently. Supply `DATABASE_URL`, `REFLO_OIDC_ISSUER` and, when needed, the internal signing-key URL in `REFLO_OIDC_JWKS`. Set `REFLO_WEB_ORIGINS` to a comma-separated list of exact browser origins when using different local web addresses. Compose seeds the test memberships using `REFLO_LOCAL_FIXTURES=1`.
+- **PostgreSQL** — Use the Compose database or set `DATABASE_URL` to a PostgreSQL instance reachable from the API container. Start the OIDC service before using `docker compose -p reflo-i28 up -d --build --no-deps api`. The API initializes workspace tables on startup.
 
 ## Android
 
@@ -30,17 +30,19 @@ npm.cmd ci
 $env:REFLO_LOCAL_SYNC_BUILD = '1'
 $env:EXPO_PUBLIC_REFLO_SYNC_URL = 'http://127.0.0.1:8787'
 adb reverse tcp:8787 tcp:8787
+adb reverse tcp:8080 tcp:8080
 npx.cmd expo run:android --variant release --no-bundler
 ```
 
-Use a checkout without a generated `android` directory so Expo generates the test package. The release variant embeds the JavaScript bundle for offline restarts. The local test configuration permits HTTP to emulator loopback.
+Use a checkout without a generated `android` directory so Expo generates the test package and its `reflo-sync-test://oidc` sign-in callback. The release variant embeds the JavaScript bundle for offline restarts. On Android, open **Sync → Sign in** and use the same test account as in the browser. The signed-in workspace uses its own database. An expired session keeps that account’s houses available offline and pauses sync until sign-in. **Sign out** returns to the device-only database. Access tokens expire after two minutes in the test realm, and the proof asks for a fresh sign-in at expiry.
 
 ## Repeat the checks
 
-1. Save two synthetic named houses. Include a pin, example URL, note, visit status, and road score of zero on one. Refresh the browser and verify the automatic save sync produced one row per house.
-2. Save a new browser note while Android is force-stopped, then launch Android and verify the note. Repeat while Android is backgrounded and verify the new note when returning to the app.
-3. Force-stop Reflo, run `adb reverse --remove tcp:8787`, then relaunch to disconnect Android from the API and close any reused connection. Save an edit, force-stop and reopen, and verify the edit survived. From the repository root, set `$env:REFLO_DROP_FIRST_UPLOAD_RESPONSE = '1'` and run `docker compose up -d --force-recreate api`. Restore the reverse mapping while Reflo is open. The upload commits and loses its response. Verify Android retries and the browser shows exactly one edit with one revision increment. You can also use **Sync now** during a retry delay. Inspect revisions in [the local records endpoint](http://127.0.0.1:8787/api/houses). Run `Remove-Item Env:REFLO_DROP_FIRST_UPLOAD_RESPONSE` and recreate the API to reset the simulation.
-4. Repeat the disconnect procedure. Edit the same house on both surfaces and another house only on Android. Reconnect and verify the edited version remains visible on each surface for the conflict, while the other Android edit reaches the browser. Reopen the app and confirm the conflict and local note survive.
+1. Sign in as Alice on Android and in the browser. Save two synthetic houses on Android and refresh the browser. Edit a note in the browser, then reopen Android or use **Sync now** to see it there.
+2. Open a second browser profile and sign in as Bob. Confirm Alice’s houses are absent. An unauthenticated GET to `/api/houses` returns 401. With Bob’s token, a PATCH to an Alice-only house ID returns 404. Submitting Alice’s revision-based operation as Bob returns a conflict with no server snapshot.
+3. Force-stop Reflo, remove the API mapping with `adb reverse --remove tcp:8787`, and relaunch. Save a local edit under Alice. Leave the app disconnected until Alice’s two-minute access token expires. Force-stop and reopen, confirm the local note is still present, and restore the API mapping. Sign in as Bob and confirm the edit stays out of Bob’s workspace. Sign out and sign back in as Alice. Confirm her pending note reaches the browser once. Sign out to return to the device-only houses.
+4. To repeat the lost-response scenario, save an offline edit. Set `$env:REFLO_DROP_FIRST_UPLOAD_RESPONSE = '1'` and run `docker compose -p reflo-i28 up -d --force-recreate api` before restoring the API mapping. With a valid session, the upload commits and loses its response. Verify the browser shows one revision increment after retry. Clear the variable and recreate the API again.
+5. To repeat conflict isolation, disconnect Android again. Edit the same Alice house on both surfaces and another Alice house only on Android. Reconnect. Verify each surface retains its version of the conflicted house and the unrelated edit reaches the browser.
 
 Run the sync regression checks with `node --test tests/*.test.mjs` from `mobile` using Node 24 or newer.
 
