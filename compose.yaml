@@ -26,8 +26,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
+  mail:
+    image: axllent/mailpit:v1.27.8
+    ports:
+      - "127.0.0.1:8025:8025"
   oidc:
     image: quay.io/keycloak/keycloak:26.4.7
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: reflo-local-admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: reflo-local-admin-test
     command: ["start-dev", "--import-realm", "--hostname=http://127.0.0.1:8080"]
     ports:
       - "127.0.0.1:8080:8080"
