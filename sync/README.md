@@ -46,4 +46,10 @@ Use a checkout without a generated `android` directory so Expo generates the tes
 
 Run the sync regression checks with `node --test tests/*.test.mjs` from `mobile` using Node 24 or newer.
 
+## Check archive and restore
+
+- On Android, open a house and choose **Archive house**. The map and active list hide it. Open **Settings → Archived houses**, select the house, and choose **Restore house**. Compare its pin and saved details with the original.
+- With the API mapping removed and Reflo restarted, archive a synthetic house, then force-stop and relaunch. Check that the house is still archived. Restore the mapping and select **Archived houses** in the browser's **House view**. Repeat offline for restore and check the browser's **Active houses** view.
+- To check a conflict, disconnect Android before archiving an active house. Edit that house's note in the browser, then reconnect Android. The Android archive and draft stay local with a conflict on the Sync page. The browser keeps the active server version with its updated note.
+
 The proof keeps conflicts pending on Android and leaves the server version in the browser.

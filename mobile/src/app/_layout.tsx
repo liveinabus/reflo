@@ -15,6 +15,7 @@ export default function RootLayout() {
         }}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+          <Stack.Screen name="archived" options={{ title: 'Archived houses' }} />
           <Stack.Screen name="sync" options={{ title: 'Sync' }} />
         </Stack>
       </HouseWorkspaceProvider>

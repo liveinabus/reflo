@@ -13,7 +13,7 @@ type Workspace = {
   project?: HouseProject;
   loadFailed: boolean;
   retry: () => void;
-  save: (coordinates: Pick<LocationItem, 'longitude' | 'latitude'>, details: LocationItemDetails, base?: LocationItem) => Promise<void>;
+  save: (coordinates: Pick<LocationItem, 'longitude' | 'latitude'>, details: LocationItemDetails, base?: LocationItem, archived?: boolean) => Promise<void>;
   syncing: boolean;
   syncMessage: string;
   conflicts: number;
@@ -108,10 +108,10 @@ function HouseWorkspace({ children, name }: { children: ReactNode; name: string 
     setAttempt((current) => current + 1);
   }
 
-  const save: Workspace['save'] = async (coordinates, details, base) => {
+  const save: Workspace['save'] = async (coordinates, details, base, archived) => {
     if (!db) throw new Error('Saved locations are unavailable');
     await withLocationAccess(db, async () => {
-      const item = await saveLocationItem(db, housesList, coordinates, details, base);
+      const item = await saveLocationItem(db, housesList, coordinates, details, base, archived);
       setProject((current) => current && {
         ...current,
         items: base ? current.items.map((row) => row.id === item.id ? item : row) : [item, ...current.items],

@@ -10,7 +10,7 @@ type Props = {
   list: LocationList;
   item?: LocationItem;
   onClose: () => void;
-  onSave: (details: LocationItemDetails) => Promise<void>;
+  onSave: (details: LocationItemDetails, archived?: boolean) => Promise<void>;
 };
 
 export function LocationItemEditor({ list, item, onClose, onSave }: Props) {
@@ -23,7 +23,7 @@ export function LocationItemEditor({ list, item, onClose, onSave }: Props) {
   const [saving, setSaving] = useState(false);
   const savePending = useRef(false);
 
-  async function submit() {
+  async function submit(archived?: boolean) {
     if (savePending.current) return;
     const trimmedName = name.trim();
     const listingUrl = url.trim();
@@ -44,6 +44,7 @@ export function LocationItemEditor({ list, item, onClose, onSave }: Props) {
     }
     const criteria = { ...item?.criteria };
     for (const definition of list.criteria) {
+      if (item && archived !== undefined && !(definition.key in inputs)) continue;
       switch (definition.type) {
         case 'choice': {
           const value = inputFor(definition.key);
@@ -72,7 +73,7 @@ export function LocationItemEditor({ list, item, onClose, onSave }: Props) {
         listingUrl: listingUrl || null,
         notes,
         criteria,
-      });
+      }, archived);
     } catch {
       setError(`Could not save this ${list.itemLabel}. Try again.`);
     } finally {
@@ -142,10 +143,16 @@ export function LocationItemEditor({ list, item, onClose, onSave }: Props) {
               <Pressable accessibilityRole="button" disabled={saving} onPress={close} style={styles.cancel}>
                 <Text style={styles.label}>Cancel</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" disabled={saving} onPress={submit} style={styles.save}>
+              <Pressable accessibilityRole="button" disabled={saving} onPress={() => submit()} style={styles.save}>
                 <Text style={styles.saveText}>{saving ? 'Saving…' : `Save ${list.itemLabel}`}</Text>
               </Pressable>
             </View>
+            {item ? (
+              <Pressable accessibilityRole="button" disabled={saving}
+                onPress={() => submit(!item.archived)} style={styles.archive}>
+                <Text style={styles.label}>{item.archived ? 'Restore house' : 'Archive house'}</Text>
+              </Pressable>
+            ) : null}
           </ScrollView>
         </KeyboardAvoidingView>
       </SafeAreaView>
@@ -169,6 +176,7 @@ const styles = StyleSheet.create({
   error: { color: '#a12525' },
   actions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 14 },
   cancel: { padding: 14 },
+  archive: { minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 14 },
   save: { backgroundColor: '#1b543e', borderRadius: 12, padding: 14 },
   saveText: { color: '#fff', fontSize: 16, fontWeight: '700' },
 });

@@ -12,6 +12,7 @@ type House = {
   notes: string;
   criteria: Record<string, string | number | null>;
   revision: number;
+  archived: boolean;
 };
 type Upload = { operationId: string; house: House };
 
@@ -103,17 +104,17 @@ function parseUpload(value: unknown): Upload {
   if (!isObject(value) || !isId(value.operationId) || !isObject(value.house)) {
     throw new HttpError(400, 'Invalid upload');
   }
-  const { syncId, listId, longitude, latitude, name, listingUrl, notes, criteria, revision } = value.house;
+  const { syncId, listId, longitude, latitude, name, listingUrl, notes, criteria, revision, archived = false } = value.house;
   if (!isId(syncId) || listId !== 'houses' || !inRange(longitude, -180, 180) ||
       !inRange(latitude, -90, 90) || typeof name !== 'string' || !name.trim() ||
       !(listingUrl === null || typeof listingUrl === 'string') || typeof notes !== 'string' ||
-      !isObject(criteria) || !isRevision(revision) ||
+      !isObject(criteria) || !isRevision(revision) || typeof archived !== 'boolean' ||
       !Object.values(criteria).every((criterion) => criterion === null ||
         typeof criterion === 'string' || Number.isSafeInteger(criterion))) {
     throw new HttpError(400, 'Invalid house');
   }
   return { operationId: value.operationId, house: { syncId, listId, longitude, latitude, name,
-    listingUrl, notes, criteria: criteria as House['criteria'], revision } };
+    listingUrl, notes, criteria: criteria as House['criteria'], revision, archived } };
 }
 
 async function readJson(request: IncomingMessage): Promise<unknown> {
@@ -155,14 +156,20 @@ async function getHouse(client: pg.PoolClient, workspaceId: string, id: string) 
   const result = await client.query<{ document: House }>(
     'SELECT document FROM workspace_houses WHERE workspace_id = $1 AND id = $2', [workspaceId, id],
   );
-  return result.rows[0]?.document ?? null;
+  const house = result.rows[0]?.document;
+  return house ? withArchiveDefault(house) : null;
+}
+
+function withArchiveDefault(house: House) {
+  return { ...house, archived: house.archived === true };
 }
 
 async function upload(workspaceId: string, { operationId, house }: Upload) {
   return withWrite(async (client) => {
     const serialized = JSON.stringify(house);
     const receipt = await client.query<{ same: boolean; revision: number }>(
-      'SELECT document = $3::jsonb AS same, revision FROM workspace_house_uploads WHERE workspace_id = $1 AND operation_id = $2',
+      `SELECT ('{"archived":false}'::jsonb || document) = $3::jsonb AS same, revision
+       FROM workspace_house_uploads WHERE workspace_id = $1 AND operation_id = $2`,
       [workspaceId, operationId, serialized],
     );
     if (receipt.rows[0]) {
@@ -221,7 +228,7 @@ createServer(async (request, response) => {
       const { rows } = await pool.query<{ document: House }>(
         'SELECT document FROM workspace_houses WHERE workspace_id = $1 ORDER BY id', [workspaceId],
       );
-      json(response, 200, rows.map(({ document }) => document));
+      json(response, 200, rows.map(({ document }) => withArchiveDefault(document)));
       return;
     }
     if (request.method === 'POST' && request.url === '/api/house-uploads') {

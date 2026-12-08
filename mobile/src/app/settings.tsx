@@ -13,6 +13,11 @@ export default function SettingsScreen() {
   return (
     <SafeAreaView style={styles.screen} edges={['left', 'right', 'bottom']}>
       <ScrollView contentContainerStyle={styles.content}>
+        <Link href="/archived" asChild>
+          <Pressable accessibilityRole="button" style={styles.row}>
+            <Text style={styles.label}>Archived houses</Text>
+          </Pressable>
+        </Link>
         <Pressable accessibilityRole="button" onPress={showOfflineMapStatus} style={styles.row}>
           <Text style={styles.label}>Download offline map</Text>
         </Pressable>

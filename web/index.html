@@ -19,7 +19,15 @@
 <body>
 <main>
   <header><h1>Houses</h1><button id="account" type="button">Sign in</button></header>
-  <button id="refresh" type="button" hidden>Refresh</button>
+  <div id="view-controls" hidden>
+    <label>House view
+      <select id="house-view">
+        <option value="active">Active houses</option>
+        <option value="archived">Archived houses</option>
+      </select>
+    </label>
+    <button id="refresh" type="button">Refresh</button>
+  </div>
   <p id="status" role="status"></p>
   <div id="houses"></div>
 </main>
@@ -52,6 +60,8 @@
   const template = document.querySelector('#house');
   const account = document.querySelector('#account');
   const refreshButton = document.querySelector('#refresh');
+  const viewControls = document.querySelector('#view-controls');
+  const houseView = document.querySelector('#house-view');
   const visitLabels = { shortlisted: 'Shortlisted', 'to-visit': 'To visit', visited: 'Visited', 'ruled-out': 'Ruled out' };
 
   function renderHouse(house) {
@@ -106,8 +116,10 @@
       if (!response.ok) throw new Error('Load failed');
       const records = await response.json();
       if (user !== activeUser) return;
-      houses.replaceChildren(...records.map(renderHouse));
-      status.textContent = records.length ? '' : 'Sync a saved house from Android to see it here.';
+      const archived = houseView.value === 'archived';
+      const visible = records.filter((house) => (house.archived === true) === archived);
+      houses.replaceChildren(...visible.map(renderHouse));
+      status.textContent = visible.length ? '' : archived ? 'No archived houses.' : 'No active houses.';
     } catch {
       if (user === activeUser) status.textContent = 'Could not load houses. Try Refresh.';
     }
@@ -116,7 +128,8 @@
     user = next?.expired ? null : next;
     houses.replaceChildren();
     account.textContent = user ? 'Sign out' : 'Sign in';
-    refreshButton.hidden = !user;
+    viewControls.hidden = !user;
+    houseView.value = 'active';
     status.textContent = user ? '' : 'Sign in to see your workspace.';
   }
   async function api(path, options = {}) {
@@ -129,6 +142,7 @@
     return response;
   }
   refreshButton.addEventListener('click', refresh);
+  houseView.addEventListener('change', refresh);
   manager.events.addAccessTokenExpired(() => showSession(null));
   account.addEventListener('click', async () => {
     try {
