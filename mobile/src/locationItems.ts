@@ -4,6 +4,7 @@ import { housesList, type CriterionValues, type LocationList } from './locationL
 export type LocationItem = {
   id: number;
   revision: number;
+  archived: boolean;
   listId: string;
   longitude: number;
   latitude: number;
@@ -15,14 +16,14 @@ export type LocationItem = {
 
 export type LocationItemDetails = Pick<LocationItem, 'name' | 'listingUrl' | 'notes' | 'criteria'>;
 type Coordinates = Pick<LocationItem, 'longitude' | 'latitude'>;
-type LocationRow = Omit<LocationItem, 'criteria'> & { criterionValues: string };
+type LocationRow = Omit<LocationItem, 'criteria' | 'archived'> & { criterionValues: string; archived: number };
 
 export async function initializeLocationDatabase(db: SQLiteDatabase) {
   await db.withExclusiveTransactionAsync(async (tx) => {
     const row = await tx.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
     const version = row?.user_version;
-    if (version === 3) return;
-    if (version !== 0 && version !== 1 && version !== 2) throw new Error('Unsupported location database version');
+    if (version === 4) return;
+    if (version !== 0 && version !== 1 && version !== 2 && version !== 3) throw new Error('Unsupported location database version');
 
     if (version === 0) await initializeHouses(tx);
     if (version < 2) await tx.execAsync(`
@@ -38,9 +39,12 @@ export async function initializeLocationDatabase(db: SQLiteDatabase) {
         conflict TEXT
       );
     `);
-    await tx.execAsync(`
+    if (version < 3) await tx.execAsync(`
       ALTER TABLE location_items ADD COLUMN lastPullRevision INTEGER NOT NULL DEFAULT 0;
-      PRAGMA user_version = 3;
+    `);
+    await tx.execAsync(`
+      ALTER TABLE location_items ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1));
+      PRAGMA user_version = 4;
     `);
   });
 }
@@ -87,11 +91,11 @@ export async function openLocationDatabase(name = 'reflo.db') {
 
 export async function listLocationItems(db: SQLiteDatabase, listId: string): Promise<LocationItem[]> {
   const rows = await db.getAllAsync<LocationRow>(
-    `SELECT id, revision, listId, longitude, latitude, name, listingUrl, notes, criterionValues
+    `SELECT id, revision, archived, listId, longitude, latitude, name, listingUrl, notes, criterionValues
      FROM location_items WHERE listId = ? ORDER BY id DESC`, listId,
   );
-  return rows.map(({ criterionValues, ...row }) => ({
-    ...row, criteria: JSON.parse(criterionValues) as CriterionValues,
+  return rows.map(({ criterionValues, archived, ...row }) => ({
+    ...row, archived: archived === 1, criteria: JSON.parse(criterionValues) as CriterionValues,
   }));
 }
 
@@ -101,6 +105,7 @@ export async function saveLocationItem(
   coordinates: Coordinates,
   details: LocationItemDetails,
   base?: Pick<LocationItem, 'id' | 'revision'>,
+  archived?: boolean,
 ): Promise<LocationItem> {
   const { name, listingUrl, notes, criteria } = details;
   const values = JSON.stringify(criteria);
@@ -111,17 +116,19 @@ export async function saveLocationItem(
        VALUES (?, ?, ?, ?, ?, ?, ?, lower(hex(randomblob(16))), lower(hex(randomblob(16))))`,
       list.id, coordinates.longitude, coordinates.latitude, name, listingUrl, notes, values,
     );
-    return { id: result.lastInsertRowId, revision: 0, listId: list.id, ...coordinates, ...details };
+    return { id: result.lastInsertRowId, revision: 0, archived: false, listId: list.id, ...coordinates, ...details };
   }
 
   // An editor can outlive a pull. Keep its original base after a server update,
   // while letting acknowledgements of our own uploads advance its base.
-  const result = await db.getFirstAsync<{ revision: number }>(
+  const result = await db.getFirstAsync<{ revision: number; archived: number }>(
     `UPDATE location_items SET name = ?, listingUrl = ?, notes = ?, criterionValues = ?,
+     archived = coalesce(?, archived),
      revision = CASE WHEN lastPullRevision > ? THEN min(revision, ?) ELSE revision END,
-     pendingId = lower(hex(randomblob(16))) WHERE listId = ? AND id = ? RETURNING revision`,
-    name, listingUrl, notes, values, base.revision, base.revision, list.id, base.id,
+     pendingId = lower(hex(randomblob(16))) WHERE listId = ? AND id = ? RETURNING revision, archived`,
+    name, listingUrl, notes, values, archived === undefined ? null : Number(archived),
+    base.revision, base.revision, list.id, base.id,
   );
   if (!result) throw new Error('Location item not found in this list');
-  return { id: base.id, revision: result.revision, listId: list.id, ...coordinates, ...details };
+  return { id: base.id, revision: result.revision, archived: result.archived === 1, listId: list.id, ...coordinates, ...details };
 }

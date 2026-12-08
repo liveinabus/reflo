@@ -42,7 +42,8 @@ function Reflo({ items }: Pick<HouseProject, 'items'>) {
     draftIncludesUnknown !== filters.includeUnknownAccess
   );
   const dismissFilter = () => setDraftFilter(null);
-  const visibleItems = !filterActive ? items : items.filter((item) => {
+  const activeItems = items.filter((item) => !item.archived);
+  const visibleItems = !filterActive ? activeItems : activeItems.filter((item) => {
     const option = getChoiceOption(visitStatusCriterion, item.criteria[visitStatusCriterion.key]);
     if (filters.visitStatus !== 'all' && (option?.id ?? 'unset') !== filters.visitStatus) return false;
     if (filters.minimumAccessScore === null) return true;
@@ -59,7 +60,7 @@ function Reflo({ items }: Pick<HouseProject, 'items'>) {
   const locationPending = useRef(false);
   const camera = useRef<CameraRef>(null);
   const [initialView] = useState(() => {
-    const item = items[0];
+    const item = activeItems[0];
     return item
       ? { center: [item.longitude, item.latitude] as LngLat, zoom: 15 }
       : { center: defaultCenter, zoom: 12 };
@@ -77,10 +78,10 @@ function Reflo({ items }: Pick<HouseProject, 'items'>) {
     setEditor({ coordinate, item });
   }
 
-  async function save(details: LocationItemDetails) {
+  async function save(details: LocationItemDetails, archived?: boolean) {
     if (!editor) return;
     const [longitude, latitude] = editor.coordinate;
-    await saveHouse({ longitude, latitude }, details, editor.item);
+    await saveHouse({ longitude, latitude }, details, editor.item, archived);
     setEditor(null);
   }
 
@@ -180,8 +181,8 @@ function Reflo({ items }: Pick<HouseProject, 'items'>) {
               }} />
             </LayerAnnotation>
           ) : null}
-          {/* Rebuild the saved markers together when an applied filter changes. */}
-          <Fragment key={`${filters.visitStatus}:${filters.minimumAccessScore}:${filters.includeUnknownAccess}`}>
+          {/* Rebuild the saved markers together when the visible membership changes. */}
+          <Fragment key={visibleItems.map(({ id }) => id).join(',')}>
             {visibleItems.map((item) => (
               <Marker
                 key={item.id}

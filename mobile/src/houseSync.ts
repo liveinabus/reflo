@@ -4,7 +4,7 @@ import { withLocationAccess } from './locationAccess';
 
 type SyncHouse = Omit<LocationItem, 'id'> & { syncId: string };
 type OutboxEntry = { syncId: string; operationId: string; payload: string };
-type PendingHouse = Omit<SyncHouse, 'criteria'> & { criterionValues: string; pendingId: string };
+type PendingHouse = Omit<SyncHouse, 'criteria' | 'archived'> & { criterionValues: string; pendingId: string; archived: number };
 
 const configuredUrl = process.env.EXPO_PUBLIC_REFLO_SYNC_URL?.trim();
 export const syncUrl = configuredUrl && /^http:\/\/127\.0\.0\.1:\d+$/.test(configuredUrl) ? configuredUrl : undefined;
@@ -85,14 +85,16 @@ async function nextUpload(db: SQLiteDatabase) {
     upload = await tx.getFirstAsync<OutboxEntry>('SELECT syncId, operationId, payload FROM house_outbox WHERE conflict IS NULL LIMIT 1');
     if (upload) return;
     const pending = await tx.getFirstAsync<PendingHouse>(`
-      SELECT syncId, listId, longitude, latitude, name, listingUrl, notes, criterionValues, revision, pendingId
+      SELECT syncId, listId, longitude, latitude, name, listingUrl, notes, criterionValues, revision, pendingId, archived
       FROM location_items WHERE pendingId IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM house_outbox WHERE house_outbox.syncId = location_items.syncId)
       ORDER BY id LIMIT 1
     `);
     if (!pending) return;
-    const { pendingId, criterionValues, ...house } = pending;
-    const payload = JSON.stringify({ operationId: pendingId, house: { ...house, criteria: JSON.parse(criterionValues) } });
+    const { pendingId, criterionValues, archived, ...house } = pending;
+    const payload = JSON.stringify({ operationId: pendingId, house: {
+      ...house, archived: archived === 1, criteria: JSON.parse(criterionValues),
+    } });
     upload = { syncId: house.syncId, operationId: pendingId, payload };
     await tx.runAsync('INSERT INTO house_outbox (syncId, operationId, payload) VALUES (?, ?, ?)', house.syncId, pendingId, payload);
   }));
@@ -154,15 +156,16 @@ async function runSync(db: SQLiteDatabase, url: string, token: string, canContin
     for (const house of houses) {
       await tx.runAsync(`
         INSERT INTO location_items
-          (syncId, listId, longitude, latitude, name, listingUrl, notes, criterionValues, revision, lastPullRevision)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (syncId, listId, longitude, latitude, name, listingUrl, notes, criterionValues, revision, lastPullRevision, archived)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(syncId) DO UPDATE SET listId = excluded.listId, longitude = excluded.longitude,
           latitude = excluded.latitude, name = excluded.name, listingUrl = excluded.listingUrl,
           notes = excluded.notes, criterionValues = excluded.criterionValues, revision = excluded.revision,
-          lastPullRevision = excluded.lastPullRevision
+          lastPullRevision = excluded.lastPullRevision, archived = excluded.archived
         WHERE location_items.pendingId IS NULL AND excluded.revision > location_items.revision
       `, house.syncId, house.listId, house.longitude, house.latitude, house.name,
-      house.listingUrl, house.notes, JSON.stringify(house.criteria), house.revision, house.revision);
+      house.listingUrl, house.notes, JSON.stringify(house.criteria), house.revision, house.revision,
+      Number(house.archived === true));
     }
   }));
 }

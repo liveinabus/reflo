@@ -28,7 +28,7 @@ test('a stalled upload body ends the run and preserves its operation for retry',
   sqlite.exec(`
     CREATE TABLE location_items (
       id INTEGER, syncId TEXT, revision INTEGER, pendingId TEXT, listId TEXT,
-      longitude REAL, latitude REAL, name TEXT, listingUrl TEXT, notes TEXT, criterionValues TEXT
+      longitude REAL, latitude REAL, name TEXT, listingUrl TEXT, notes TEXT, criterionValues TEXT, archived INTEGER
     );
     CREATE TABLE house_outbox (syncId TEXT, operationId TEXT, payload TEXT, conflict TEXT);
   `);
