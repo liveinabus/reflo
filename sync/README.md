@@ -19,17 +19,7 @@ Open [Houses](http://127.0.0.1:5173/) and choose **Sign in**. Keycloak imports t
 
 1. Open Reflo in the browser, choose **Sign in → Register**, and enter a new synthetic username and a unique address under `example.test`. Leave the signup tab open. In [Mailpit](http://127.0.0.1:8025/), open the verification message and follow its link in the same browser profile. Keycloak handles registration, verification and recovery. Mailpit catches mail locally and does not relay it.
 2. Before granting access, sign in with the verified account and confirm the API returns 403 for workspace requests. A valid Keycloak account does not confer workspace access.
-3. As the local operator, open the [Keycloak admin console](http://127.0.0.1:8080/admin/) with the Compose bootstrap credentials `reflo-local-admin` / `reflo-local-admin-test`. In the **reflo** realm, open **Users**, check that **Email verified** is on, and copy the user's ID. Grant a new empty workspace by replacing the sample subject UUID below with that ID. Repeat with a different verified subject for the second tester.
-
-```powershell
-docker compose -p reflo-i28 exec db psql -U reflo -d reflo
-```
-
-```sql
-INSERT INTO workspace_members (issuer, subject, workspace_id)
-VALUES ('http://127.0.0.1:8080/realms/reflo', '<verified-user-id>', gen_random_uuid())
-ON CONFLICT (issuer, subject) DO NOTHING;
-```
+3. Open [Workspace admin](http://127.0.0.1:5173/#admin) in a separate browser profile. Sign in as `operator` with password `operator-reflo-test`. Search for the tester's exact username or email and choose **Grant access** after their email is verified. The imported operator has the `reflo-operator` realm role and no workspace membership. To give another synthetic operator this role, use the local Keycloak admin console to assign it to that verified account. The API queries the user directory with a server-only service account with the Keycloak `view-users` role.
 
 4. Sign in with the invited account on Android and in the browser. Save a synthetic house on Android, refresh the browser, and edit its note. Confirm the change reaches Android and the second tester cannot see the house.
 5. Disconnect Android from the API and save an offline edit. Use **Forgot Password?** from the browser login page, open the newest reset message in Mailpit, and choose a new password. Reopening a consumed or expired link should require a fresh request. Reconnect Android and sign in with the new password under the original account, then check that the pending edit reaches the browser once.
@@ -66,6 +56,13 @@ Use a checkout without a generated `android` directory so Expo generates the tes
 5. To repeat conflict isolation, disconnect Android again. Edit the same Alice house on both surfaces and another Alice house only on Android. Reconnect. Verify each surface retains its version of the conflicted house and the unrelated edit reaches the browser.
 
 Run the sync regression checks with `node --test tests/*.test.mjs` from `mobile` using Node 24 or newer.
+
+## Check workspace access changes
+
+1. Search for a newly registered, unverified tester in Workspace admin. Grant is disabled there and the API refuses a direct grant. After verification, find the account again and grant its private workspace.
+2. Sign in on Android and save a synthetic house. In the operator profile, choose **Revoke access**. The tester's next sync and web requests receive HTTP 403 even while their token is valid. Android retains its local workspace records and queued edits.
+3. Edit the house on Android while revoked. Restore access in the operator profile, then choose **Sign in** on Android under the original account if sync was paused. Refresh the tester browser and verify the original house contains the edit once. A second tester remains in a separate workspace.
+4. Access changes are recorded with their timestamp, issuer, tester subject and operator subject in PostgreSQL's `workspace_access_changes` table. Repeating an already applied grant or revocation leaves the workspace and change history intact.
 
 ## Check archive and restore
 

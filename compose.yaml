@@ -21,6 +21,8 @@ services:
       REFLO_OIDC_ISSUER: http://127.0.0.1:8080/realms/reflo
       REFLO_OIDC_JWKS: http://oidc:8080/realms/reflo/protocol/openid-connect/certs
       REFLO_LOCAL_FIXTURES: "1"
+      REFLO_DIRECTORY_ORIGIN: http://oidc:8080
+      REFLO_DIRECTORY_SECRET: reflo-local-directory-test
     ports:
       - "127.0.0.1:8787:8787"
     depends_on:

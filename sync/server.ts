@@ -35,6 +35,15 @@ await pool.query(`
     workspace_id uuid NOT NULL,
     PRIMARY KEY (issuer, subject)
   );
+  ALTER TABLE workspace_members ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true;
+  CREATE TABLE IF NOT EXISTS workspace_access_changes (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    issuer text NOT NULL,
+    subject text NOT NULL,
+    operator_subject text NOT NULL,
+    active boolean NOT NULL,
+    changed_at timestamptz NOT NULL DEFAULT now()
+  );
   CREATE TABLE IF NOT EXISTS workspace_houses (
     workspace_id uuid NOT NULL,
     id text NOT NULL,
@@ -51,7 +60,7 @@ await pool.query(`
 `);
 if (process.env.REFLO_LOCAL_FIXTURES === '1') {
   await pool.query(`
-    INSERT INTO workspace_members VALUES
+    INSERT INTO workspace_members (issuer, subject, workspace_id) VALUES
       ($1, '11111111-1111-4111-8111-111111111111', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'),
       ($1, '22222222-2222-4222-8222-222222222222', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')
     ON CONFLICT DO NOTHING
@@ -66,29 +75,115 @@ class HttpError extends Error {
   }
 }
 
-async function authorize(request: IncomingMessage) {
+async function authenticate(request: IncomingMessage) {
   const token = request.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1];
   if (!token) throw new HttpError(401, 'Sign in required');
-  let subject: string | undefined;
-  let emailVerified: boolean;
   try {
-    const { payload } = await jwtVerify(token, jwks, {
+    const { payload } = await jwtVerify<{ email_verified?: unknown; realm_access?: { roles?: unknown } }>(token, jwks, {
       issuer, audience: 'reflo-sync', algorithms: ['RS256'], requiredClaims: ['sub', 'exp'],
     });
-    subject = payload.sub;
-    emailVerified = payload.email_verified === true;
+    if (!payload.sub) throw new Error('Missing subject');
+    return { ...payload, sub: payload.sub };
   } catch (error) {
     if (error instanceof errors.JWKSTimeout || error instanceof TypeError) {
       throw new HttpError(503, 'Sign-in provider unavailable');
     }
     throw new HttpError(401, 'Session expired or invalid');
   }
-  if (!emailVerified) throw new HttpError(403, 'Email verification required');
+}
+
+async function authorize(request: IncomingMessage) {
+  const { sub: subject, email_verified: emailVerified } = await authenticate(request);
+  if (emailVerified !== true) throw new HttpError(403, 'Email verification required');
   const { rows } = await pool.query<{ workspace_id: string }>(
-    'SELECT workspace_id FROM workspace_members WHERE issuer = $1 AND subject = $2', [issuer, subject],
+    'SELECT workspace_id FROM workspace_members WHERE issuer = $1 AND subject = $2 AND active', [issuer, subject],
   );
-  if (!rows[0] || !subject) throw new HttpError(403, 'Workspace invitation required');
+  if (!rows[0]) throw new HttpError(403, 'Workspace invitation required');
   return { accountId: subject, workspaceId: rows[0].workspace_id };
+}
+
+
+type DirectoryUser = { id: string; username: string; email?: string; emailVerified?: boolean };
+const directoryOrigin = process.env.REFLO_DIRECTORY_ORIGIN;
+const directorySecret = process.env.REFLO_DIRECTORY_SECRET;
+
+async function directoryUsers<T>(suffix: string): Promise<T> {
+  if (!directoryOrigin || !directorySecret) throw new HttpError(503, 'Tester directory unavailable');
+  try {
+    const realm = encodeURIComponent(new URL(issuer).pathname.split('/').at(-1) ?? '');
+    const token = await fetch(new URL(`/realms/${realm}/protocol/openid-connect/token`, directoryOrigin), {
+      method: 'POST',
+      body: new URLSearchParams({
+        grant_type: 'client_credentials', client_id: 'reflo-directory', client_secret: directorySecret,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!token.ok) throw new Error('Directory authentication failed');
+    const { access_token } = await token.json() as { access_token: string };
+    const result = await fetch(new URL(`/admin/realms/${realm}/users${suffix}`, directoryOrigin), {
+      headers: { Authorization: `Bearer ${access_token}` },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (result.status === 404) throw new HttpError(404, 'Tester not found');
+    if (!result.ok) throw new Error('Directory search failed');
+    return await result.json() as T;
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(503, 'Tester directory unavailable');
+  }
+}
+
+async function admin(request: IncomingMessage, response: ServerResponse, url: URL) {
+  const identity = await authenticate(request);
+  if (identity.email_verified !== true || !Array.isArray(identity.realm_access?.roles) ||
+      !identity.realm_access.roles.includes('reflo-operator')) {
+    throw new HttpError(403, 'Operator role required');
+  }
+  if (request.method === 'GET' && url.pathname === '/api/admin/testers') {
+    const search = url.searchParams.get('search')?.trim() ?? '';
+    if (!search || search.length > 200) throw new HttpError(400, 'Enter a username or email');
+    const params = new URLSearchParams({ [search.includes('@') ? 'email' : 'username']: search, exact: 'true', max: '20' });
+    const users = await directoryUsers<DirectoryUser[]>(`?${params}`);
+    const { rows } = await pool.query<{ subject: string; active: boolean }>(
+      'SELECT subject, active FROM workspace_members WHERE issuer = $1 AND subject = ANY($2::text[])',
+      [issuer, users.map(({ id }) => id)],
+    );
+    json(response, 200, users.map(({ id, username, email, emailVerified }) => ({
+      id, username, email, verified: emailVerified === true,
+      access: rows.find(({ subject }) => subject === id)?.active ?? null,
+    })));
+    return;
+  }
+  const route = url.pathname.match(/^\/api\/admin\/testers\/([a-f0-9-]{36})\/access$/i);
+  if (request.method === 'PATCH' && route) {
+    const subject = route[1];
+    const body = await readJson(request);
+    if (!isObject(body) || typeof body.active !== 'boolean') throw new HttpError(400, 'Choose grant or revoke');
+    const { active } = body;
+    if (active && (await directoryUsers<DirectoryUser>(`/${subject}`)).emailVerified !== true) {
+      throw new HttpError(403, 'Verify the tester email before granting access');
+    }
+    await withWrite(async (client) => {
+      const current = await client.query<{ active: boolean }>(
+        'SELECT active FROM workspace_members WHERE issuer = $1 AND subject = $2', [issuer, subject],
+      );
+      const previous = current.rows[0]?.active;
+      if (previous === undefined && !active) throw new HttpError(404, 'Workspace access has not been granted');
+      if (previous === active) return;
+      await client.query(`
+        INSERT INTO workspace_members (issuer, subject, workspace_id, active)
+        VALUES ($1, $2, gen_random_uuid(), $3)
+        ON CONFLICT (issuer, subject) DO UPDATE SET active = excluded.active
+      `, [issuer, subject, active]);
+      await client.query(`
+        INSERT INTO workspace_access_changes (issuer, subject, operator_subject, active)
+        VALUES ($1, $2, $3, $4)
+      `, [issuer, subject, identity.sub, active]);
+    });
+    json(response, 200, { active });
+    return;
+  }
+  throw new HttpError(404, 'Not found');
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -142,7 +237,7 @@ async function withWrite<T>(write: (client: pg.PoolClient) => Promise<T>) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    // Serialize writes in this single workspace, including creates without a row to lock.
+    // Serialize writes and access changes, including creates without a row to lock.
     await client.query('SELECT pg_advisory_xact_lock(8787)');
     const result = await write(client);
     await client.query('COMMIT');
@@ -167,8 +262,16 @@ function withArchiveDefault(house: House) {
   return { ...house, archived: house.archived === true };
 }
 
-async function upload(workspaceId: string, { operationId, house }: Upload) {
+async function requireActive(client: pg.PoolClient, accountId: string) {
+  const membership = await client.query(
+    'SELECT 1 FROM workspace_members WHERE issuer = $1 AND subject = $2 AND active', [issuer, accountId],
+  );
+  if (!membership.rowCount) throw new HttpError(403, 'Workspace invitation required');
+}
+
+async function upload(workspaceId: string, accountId: string, { operationId, house }: Upload) {
   return withWrite(async (client) => {
+    await requireActive(client, accountId);
     const serialized = JSON.stringify(house);
     const receipt = await client.query<{ same: boolean; revision: number }>(
       `SELECT ('{"archived":false}'::jsonb || document) = $3::jsonb AS same, revision
@@ -221,6 +324,10 @@ createServer(async (request, response) => {
       return;
     }
     if (!request.url?.startsWith('/api/')) throw new HttpError(404, 'Not found');
+    if (request.url.startsWith('/api/admin/')) {
+      await admin(request, response, new URL(request.url, 'http://127.0.0.1'));
+      return;
+    }
     const session = await authorize(request);
     const { workspaceId } = session;
     if (request.method === 'GET' && request.url === '/api/session') {
@@ -235,7 +342,7 @@ createServer(async (request, response) => {
       return;
     }
     if (request.method === 'POST' && request.url === '/api/house-uploads') {
-      const result = await upload(workspaceId, parseUpload(await readJson(request)));
+      const result = await upload(workspaceId, session.accountId, parseUpload(await readJson(request)));
       if ('server' in result) {
         json(response, 409, { server: result.server });
       } else if (result.committed && dropResponse) {
@@ -254,6 +361,7 @@ createServer(async (request, response) => {
       }
       const { notes, revision } = body;
       const result = await withWrite(async (client) => {
+        await requireActive(client, session.accountId);
         const house = await getHouse(client, workspaceId, noteRoute[1]);
         if (!house) throw new HttpError(404, 'House not found');
         if (house.revision !== revision) return { server: house } as const;
