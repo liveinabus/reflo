@@ -70,17 +70,20 @@ async function authorize(request: IncomingMessage) {
   const token = request.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1];
   if (!token) throw new HttpError(401, 'Sign in required');
   let subject: string | undefined;
+  let emailVerified: boolean;
   try {
     const { payload } = await jwtVerify(token, jwks, {
       issuer, audience: 'reflo-sync', algorithms: ['RS256'], requiredClaims: ['sub', 'exp'],
     });
     subject = payload.sub;
+    emailVerified = payload.email_verified === true;
   } catch (error) {
     if (error instanceof errors.JWKSTimeout || error instanceof TypeError) {
       throw new HttpError(503, 'Sign-in provider unavailable');
     }
     throw new HttpError(401, 'Session expired or invalid');
   }
+  if (!emailVerified) throw new HttpError(403, 'Email verification required');
   const { rows } = await pool.query<{ workspace_id: string }>(
     'SELECT workspace_id FROM workspace_members WHERE issuer = $1 AND subject = $2', [issuer, subject],
   );

@@ -15,6 +15,27 @@ npm.cmd run dev
 
 Open [Houses](http://127.0.0.1:5173/) and choose **Sign in**. Keycloak imports two synthetic invited users, `alice` with password `alice-reflo-test` and `bob` with password `bob-reflo-test`. Each has a separate workspace. The OIDC provider and API are published on loopback at ports 8080 and 8787. PostgreSQL uses a private network and persistent volume. Stop the test stack with `docker compose -p reflo-i28 down` to reuse the volume next time.
 
+## Register, verify and recover a local tester account
+
+1. Open Reflo in the browser, choose **Sign in → Register**, and enter a new synthetic username and a unique address under `example.test`. Leave the signup tab open. In [Mailpit](http://127.0.0.1:8025/), open the verification message and follow its link in the same browser profile. Keycloak handles registration, verification and recovery. Mailpit catches mail locally and does not relay it.
+2. Before granting access, sign in with the verified account and confirm the API returns 403 for workspace requests. A valid Keycloak account does not confer workspace access.
+3. As the local operator, open the [Keycloak admin console](http://127.0.0.1:8080/admin/) with the Compose bootstrap credentials `reflo-local-admin` / `reflo-local-admin-test`. In the **reflo** realm, open **Users**, check that **Email verified** is on, and copy the user's ID. Grant a new empty workspace by replacing the sample subject UUID below with that ID. Repeat with a different verified subject for the second tester.
+
+```powershell
+docker compose -p reflo-i28 exec db psql -U reflo -d reflo
+```
+
+```sql
+INSERT INTO workspace_members (issuer, subject, workspace_id)
+VALUES ('http://127.0.0.1:8080/realms/reflo', '<verified-user-id>', gen_random_uuid())
+ON CONFLICT (issuer, subject) DO NOTHING;
+```
+
+4. Sign in with the invited account on Android and in the browser. Save a synthetic house on Android, refresh the browser, and edit its note. Confirm the change reaches Android and the second tester cannot see the house.
+5. Disconnect Android from the API and save an offline edit. Use **Forgot Password?** from the browser login page, open the newest reset message in Mailpit, and choose a new password. Reopening a consumed or expired link should require a fresh request. Reconnect Android and sign in with the new password under the original account, then check that the pending edit reaches the browser once.
+
+The email catcher, bootstrap credentials and self-registration settings are for this loopback Compose stack. Keycloak data in this setup is disposable when its container is removed. PostgreSQL retains the old memberships and records in its local volume, so use the new Keycloak user ID when reprovisioning a tester. Hosted HTTPS, redirect configuration and real email delivery need separate validation.
+
 ## Build and configure the components
 
 - **Web** — Run `npm.cmd run build` in `web` to produce the static site in `web/dist`. Set `VITE_REFLO_API_URL` before starting Vite or building the site to select an API base URL. The default is `http://127.0.0.1:8787`. Run `npm.cmd run preview` to serve the built site locally on port 4173.

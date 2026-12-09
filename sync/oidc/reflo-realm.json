@@ -3,7 +3,14 @@
   "enabled": true,
   "sslRequired": "none",
   "accessTokenLifespan": 120,
-  "registrationAllowed": false,
+  "registrationAllowed": true,
+  "verifyEmail": true,
+  "resetPasswordAllowed": true,
+  "smtpServer": {
+    "host": "mail",
+    "port": "1025",
+    "from": "reflo@example.test"
+  },
   "clients": [
     {
       "clientId": "reflo-android",
