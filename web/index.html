@@ -7,11 +7,25 @@
   <style>
     body { font: 1rem system-ui; margin: 0; color: #17392d; background: #f8f7f2; }
     main { max-width: 46rem; margin: 3rem auto; padding: 0 1rem; }
+    main:has(#house-layout.has-map) { max-width: 72rem; }
     header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
     article { background: white; border: 1px solid #d5ded6; border-radius: .75rem; padding: 1rem; margin: 1rem 0; }
     h2 { margin: 0; overflow-wrap: anywhere; }
     p { overflow-wrap: anywhere; }
     nav { margin-bottom: 1rem; }
+    #house-layout.has-map { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
+    #house-map-panel { position: sticky; top: 1rem; }
+    #house-map { height: min(60vh, 34rem); border-radius: .75rem; background: #e4e9e3; overflow: hidden; }
+    #houses article:first-child { margin-top: 0; }
+    #houses article.selected { border-color: #1b543e; box-shadow: inset 0 0 0 1px #1b543e; }
+    .house-select { padding: .2rem .35rem; background: transparent; color: inherit; text-align: left; text-decoration: underline; }
+    .house-pin { width: 28px; height: 28px; padding: 0; border: 3px solid white; border-radius: 50%; box-shadow: 0 1px 5px #0008; }
+    .house-pin[aria-pressed="true"] { background: #b94a20; outline: 2px solid #6f2c12; z-index: 1; }
+    @media (max-width: 700px) {
+      #house-layout.has-map { grid-template-columns: 1fr; }
+      #house-map-panel { position: static; }
+      #house-map { height: 34vh; min-height: 12rem; }
+    }
     button:disabled { opacity: .55; cursor: default; }
     input, textarea, button { font: inherit; }
     textarea { box-sizing: border-box; display: block; width: 100%; margin: .4rem 0; padding: .5rem; }
@@ -40,7 +54,13 @@
     <button id="refresh" type="button">Refresh</button>
   </div>
   <p id="status" role="status"></p>
-  <div id="houses"></div>
+  <div id="house-layout">
+    <section id="house-map-panel" aria-label="Saved houses map" hidden>
+      <div id="house-map"></div>
+      <p id="map-status" role="status" hidden></p>
+    </section>
+    <div id="houses"></div>
+  </div>
 </main>
 <template id="house">
   <article>
@@ -73,6 +93,14 @@
   const adminStatus = document.querySelector('#admin-status');
   const testers = document.querySelector('#testers');
   const houses = document.querySelector('#houses');
+  const layout = document.querySelector('#house-layout');
+  const mapPanel = document.querySelector('#house-map-panel');
+  const mapContainer = document.querySelector('#house-map');
+  const mapStatus = document.querySelector('#map-status');
+  const cards = new Map();
+  let selectedId;
+  let housesMap;
+  let houseGeneration = 0;
   const status = document.querySelector('#status');
   const template = document.querySelector('#house');
   const account = document.querySelector('#account');
@@ -82,8 +110,19 @@
   const visitLabels = { shortlisted: 'Shortlisted', 'to-visit': 'To visit', visited: 'Visited', 'ruled-out': 'Ruled out' };
 
   function renderHouse(house) {
-    const article = template.content.cloneNode(true);
-    article.querySelector('h2').textContent = house.name;
+    const article = template.content.firstElementChild.cloneNode(true);
+    const heading = article.querySelector('h2');
+    if (house.archived) {
+      heading.textContent = house.name;
+    } else {
+      const select = document.createElement('button');
+      select.type = 'button';
+      select.className = 'house-select';
+      select.textContent = house.name;
+      select.addEventListener('click', () => selectHouse(house.syncId, true));
+      heading.append(select);
+      cards.set(house.syncId, { article, select });
+    }
     const visit = visitLabels[house.criteria.visitStatus] ?? 'Unset';
     const score = house.criteria.accessScore;
     article.querySelector('.details').textContent =
@@ -122,27 +161,89 @@
     return article;
   }
 
+  function selectHouse(id, center) {
+    selectedId = cards.has(id) ? id : undefined;
+    for (const [houseId, { article, select }] of cards) {
+      const selected = houseId === selectedId;
+      article.classList.toggle('selected', selected);
+      select.setAttribute('aria-pressed', String(selected));
+    }
+    housesMap?.select(selectedId, center);
+  }
+
+  function clearMap() {
+    housesMap?.remove();
+    housesMap = undefined;
+    mapPanel.hidden = true;
+    mapStatus.hidden = true;
+    mapContainer.hidden = false;
+    layout.classList.remove('has-map');
+  }
+
+  async function showMap(records, generation) {
+    if (!records.length) {
+      clearMap();
+      return;
+    }
+    if (!housesMap) {
+      mapPanel.hidden = false;
+      mapContainer.hidden = false;
+      mapStatus.hidden = true;
+      layout.classList.add('has-map');
+      const reportError = () => {
+        mapStatus.textContent = 'Basemap unavailable. You can still use the houses list.';
+        mapStatus.hidden = false;
+      };
+      try {
+        const { createHousesMap } = await import('./houses-map.js');
+        if (generation !== houseGeneration) return;
+        housesMap = createHousesMap(mapContainer, records, id => {
+          selectHouse(id, false);
+          cards.get(id)?.select.focus({ preventScroll: true });
+          cards.get(id)?.article.scrollIntoView({ block: 'nearest' });
+        }, reportError);
+      } catch {
+        if (generation !== houseGeneration) return;
+        mapContainer.replaceChildren();
+        mapContainer.hidden = true;
+        layout.classList.remove('has-map');
+        reportError();
+        return;
+      }
+    }
+    housesMap.update(records);
+    housesMap.select(selectedId, false);
+  }
+
   async function refresh() {
     if (!user || user.expired) {
       showSession(null);
       return;
     }
     const activeUser = user;
+    const generation = ++houseGeneration;
     try {
       const response = await api('/api/houses');
       if (!response.ok) throw new Error('Load failed');
       const records = await response.json();
-      if (user !== activeUser) return;
+      if (user !== activeUser || generation !== houseGeneration) return;
       const archived = houseView.value === 'archived';
       const visible = records.filter((house) => (house.archived === true) === archived);
+      cards.clear();
       houses.replaceChildren(...visible.map(renderHouse));
+      selectHouse(selectedId, false);
+      void showMap(archived ? [] : visible, generation);
       status.textContent = visible.length ? '' : archived ? 'No archived houses.' : 'No active houses.';
     } catch {
-      if (user === activeUser) status.textContent = 'Could not load houses. Try Refresh.';
+      if (user === activeUser && generation === houseGeneration) status.textContent = 'Could not load houses. Try Refresh.';
     }
   }
   function showSession(next) {
     user = next?.expired ? null : next;
+    houseGeneration++;
+    cards.clear();
+    selectedId = undefined;
+    clearMap();
     houses.replaceChildren();
     account.textContent = user ? 'Sign out' : 'Sign in';
     houseView.value = 'active';
@@ -168,6 +269,10 @@
     adminPanel.hidden = !adminPage || !user;
     viewControls.hidden = adminPage || !user;
     houses.hidden = adminPage;
+    if (adminPage) {
+      houseGeneration++;
+      clearMap();
+    }
     testers.replaceChildren();
     adminStatus.textContent = '';
     status.textContent = user ? '' : 'Sign in to continue.';
@@ -232,7 +337,13 @@
   window.addEventListener('hashchange', showAdmin);
 
   refreshButton.addEventListener('click', refresh);
-  houseView.addEventListener('change', refresh);
+  houseView.addEventListener('change', () => {
+    cards.clear();
+    selectedId = undefined;
+    houses.replaceChildren();
+    clearMap();
+    void refresh();
+  });
   manager.events.addAccessTokenExpired(() => showSession(null));
   account.addEventListener('click', async () => {
     try {

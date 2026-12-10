@@ -1,0 +1,58 @@
+import { LngLatBounds, Map as LibreMap, Marker, NavigationControl, setWorkerUrl } from 'maplibre-gl';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import 'maplibre-gl/dist/maplibre-gl.css';
+
+setWorkerUrl(workerUrl);
+
+export function createHousesMap(container, records, selectHouse, onError) {
+  const bounds = new LngLatBounds();
+  for (const { longitude, latitude } of records) bounds.extend([longitude, latitude]);
+
+  const map = new LibreMap({
+    container,
+    style: import.meta.env.VITE_REFLO_MAP_STYLE_URL?.trim() || 'https://tiles.openfreemap.org/styles/liberty',
+    bounds,
+    fitBoundsOptions: { padding: 48, maxZoom: 15 },
+    scrollZoom: false,
+  });
+  map.on('error', onError);
+  map.on('webglcontextlost', onError);
+  map.addControl(new NavigationControl({ showCompass: false }));
+
+  const markers = new Map();
+  return {
+    update(next) {
+      const currentIds = new Set(next.map(({ syncId }) => syncId));
+      for (const [id, marker] of markers) {
+        if (currentIds.has(id)) continue;
+        marker.remove();
+        markers.delete(id);
+      }
+      for (const { syncId, longitude, latitude, name } of next) {
+        let marker = markers.get(syncId);
+        if (!marker) {
+          const pin = document.createElement('button');
+          pin.type = 'button';
+          pin.className = 'house-pin';
+          pin.addEventListener('click', () => selectHouse(syncId));
+          marker = new Marker({ element: pin }).setLngLat([longitude, latitude]).addTo(map);
+          markers.set(syncId, marker);
+        } else {
+          marker.setLngLat([longitude, latitude]);
+        }
+        marker.getElement().setAttribute('aria-label', `Select ${name} from map`);
+      }
+    },
+    select(id, center) {
+      for (const [markerId, marker] of markers) {
+        marker.getElement().setAttribute('aria-pressed', String(markerId === id));
+      }
+      const marker = markers.get(id);
+      if (center && marker) map.jumpTo({ center: marker.getLngLat(), zoom: Math.max(map.getZoom(), 14) });
+    },
+    remove() {
+      for (const marker of markers.values()) marker.remove();
+      map.remove();
+    },
+  };
+}
