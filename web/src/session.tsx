@@ -18,7 +18,7 @@ export async function initializeSession() {
     const user = callback ? await manager.signinRedirectCallback() : await manager.getUser();
     if (callback) {
       const destination = user?.state;
-      history.replaceState(null, '', destination === '/admin' || destination === '/account' ? destination : '/');
+      history.replaceState(null, '', destination === '/admin' || destination === '/account' || destination === '/archived' ? destination : '/');
     }
     if (location.hash === '#admin') history.replaceState(null, '', '/admin');
     return { user: user && !user.expired ? user : null, error: '' };

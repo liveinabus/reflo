@@ -1,23 +1,54 @@
-import { Alert, Box, Button, FormControl, InputLabel, MenuItem, Paper, Select, Stack, TextField, Typography } from '@mui/material';
+import InfoOutlined from '@mui/icons-material/InfoOutlined';
+import {
+  Alert, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper,
+  Stack, TextField, Typography,
+} from '@mui/material';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, type Api, type House } from './api';
+import { HouseFilterDialog, houseVisitStatus, initialFilters, matchesHouseFilters, type HouseFilters } from './HouseFilters';
 import { HousesMap, type Selection } from './HousesMap';
 import { useSession } from './session';
 
-const labels: Record<string, string> = {
-  shortlisted: 'Shortlisted', 'to-visit': 'To visit', visited: 'Visited', 'ruled-out': 'Ruled out',
-};
+function HouseRow({ house, selected, select, details }: {
+  house: House; selected: boolean; select: () => void; details: () => void;
+}) {
+  const status = houseVisitStatus(house)?.label ?? 'Unset';
+  const score = house.criteria.accessScore;
+  const content = (
+    <Stack component="span" spacing={.5} sx={{ alignItems: 'flex-start', overflowWrap: 'anywhere' }}>
+      <Typography component="span" variant="h6">{house.name}</Typography>
+      <Typography component="span" variant="body2" color="text.secondary">
+        {house.latitude}, {house.longitude} · {status} · Access road {score == null ? 'unknown' : `${score}/10`}
+      </Typography>
+    </Stack>
+  );
 
-function HouseCard({ house, selected, select, api }: {
-  house: House; selected: boolean; select: () => void; api: Api;
+  return (
+    <Paper component="article" variant="outlined" id={`house-${house.syncId}`} sx={{
+      display: 'flex', alignItems: 'center', pr: 1, minWidth: 0,
+      borderColor: selected ? 'primary.main' : undefined,
+    }}>
+      {house.archived
+        ? <Stack sx={{ flex: 1, minWidth: 0, p: 2 }}>{content}</Stack>
+        : <ButtonBase aria-label={`Center map on ${house.name}`} aria-pressed={selected} onClick={select}
+            sx={{ flex: 1, minWidth: 0, p: 2, justifyContent: 'flex-start', textAlign: 'left' }}>
+            {content}
+          </ButtonBase>}
+      <IconButton aria-label={`Details for ${house.name}`} onClick={details} sx={{ width: 48, height: 48 }}>
+        <InfoOutlined />
+      </IconButton>
+    </Paper>
+  );
+}
+
+function HouseDetails({ house, api, close, onSaved }: {
+  house: House; api: Api; close: () => void; onSaved: (updated: House) => void;
 }) {
   const [notes, setNotes] = useState(house.notes);
   const [revision, setRevision] = useState(house.revision);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
-  const status = String(house.criteria.visitStatus ?? '');
-  const score = house.criteria.accessScore;
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -25,6 +56,7 @@ function HouseCard({ house, selected, select, api }: {
     try {
       const updated = await api.saveNote(house.syncId, notes, revision);
       setRevision(updated.revision);
+      onSaved(updated);
       setMessage('Saved.');
     } catch (error) {
       setMessage(error instanceof ApiError && error.status === 409
@@ -36,56 +68,52 @@ function HouseCard({ house, selected, select, api }: {
   }
 
   return (
-    <Paper component="article" variant="outlined" id={`house-${house.syncId}`} sx={{
-      p: 2, minWidth: 0, overflowWrap: 'anywhere',
-      borderColor: selected ? 'primary.main' : undefined,
-      outline: selected ? '1px solid' : undefined,
-      outlineColor: selected ? 'primary.main' : undefined,
-    }}>
-      <Typography component="h2" variant="h6">
-        {house.archived ? house.name : (
-          <Button aria-pressed={selected} onClick={select} sx={{ font: 'inherit', textAlign: 'left', px: .5 }}>
-            {house.name}
-          </Button>
-        )}
-      </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-        {house.latitude}, {house.longitude} · {labels[status] ?? 'Unset'} · Access road {score == null ? 'unknown' : `${score}/10`}
-      </Typography>
-      {house.listingUrl && <Typography variant="body2" sx={{ mt: 1 }}>{house.listingUrl}</Typography>}
-      <Stack component="form" onSubmit={save} spacing={1.5} sx={{ mt: 2, alignItems: 'flex-start' }}>
-        <TextField fullWidth multiline minRows={3} label="Notes" value={notes} onChange={event => setNotes(event.target.value)} />
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+    <Dialog open onClose={saving ? undefined : close} aria-labelledby="house-details-title" fullWidth maxWidth="sm">
+      <DialogTitle id="house-details-title">{house.name}</DialogTitle>
+      <form onSubmit={save}>
+        <DialogContent>
+          <Stack spacing={2}>
+            {house.listingUrl && <Typography sx={{ overflowWrap: 'anywhere' }}>{house.listingUrl}</Typography>}
+            <TextField fullWidth multiline minRows={3} label="Notes" value={notes} onChange={event => setNotes(event.target.value)} />
+            {message && <Typography role="status" variant="body2">{message}</Typography>}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={close} disabled={saving}>Close</Button>
           <Button variant="contained" type="submit" disabled={saving}>Save note</Button>
-          {message && <Typography role="status" variant="body2">{message}</Typography>}
-        </Stack>
-      </Stack>
-    </Paper>
+        </DialogActions>
+      </form>
+    </Dialog>
   );
 }
 
-export function Houses() {
+export function Houses({ archived = false }: { archived?: boolean }) {
   const { account, api, signedIn } = useSession();
-  if (!signedIn) return <><Typography variant="h4" component="h1">Houses</Typography><Typography>Sign in to see your saved houses.</Typography></>;
+  const title = archived ? 'Archived houses' : 'Houses';
+  if (!signedIn) return <><Typography variant="h4" component="h1">{title}</Typography><Typography>Sign in to see your saved houses.</Typography></>;
   if (!account || !api) return null;
   if (account.workspaceAccess !== 'active') {
-    return <><Typography variant="h4" component="h1">Houses</Typography><Alert severity="info" sx={{ mt: 2 }}>
+    return <><Typography variant="h4" component="h1">{title}</Typography><Alert severity="info" sx={{ mt: 2 }}>
       Workspace access is {account.workspaceAccess === 'revoked' ? 'revoked' : 'pending'}. <Link to="/account">View your account</Link>.
     </Alert></>;
   }
-  return <WorkspaceHouses api={api} />;
+  return <WorkspaceHouses api={api} archived={archived} title={title} />;
 }
 
-function WorkspaceHouses({ api }: { api: Api }) {
+function WorkspaceHouses({ api, archived, title }: { api: Api; archived: boolean; title: string }) {
   const [records, setRecords] = useState<House[]>([]);
-  const [archived, setArchived] = useState(false);
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [filters, setFilters] = useState(initialFilters);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const [loadedVersion, setLoadedVersion] = useState(-1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const visible = useMemo(() => records.filter(house => Boolean(house.archived) === archived), [records, archived]);
+  const visible = useMemo(() => records.filter(house => Boolean(house.archived) === archived
+    && (archived || matchesHouseFilters(house, filters))), [records, archived, filters]);
   const list = useRef<HTMLDivElement>(null);
+  const editedHouse = records.find(house => house.syncId === editing);
+  const filterActive = filters.visitStatus !== 'all' || filters.minimumAccessScore !== null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -94,7 +122,6 @@ function WorkspaceHouses({ api }: { api: Api }) {
     api.houses(controller.signal).then(result => {
       if (controller.signal.aborted) return;
       setRecords(result);
-      setLoadedVersion(refresh);
       setSelection(current => result.some(house => house.syncId === current?.id && !house.archived) ? current : null);
     }).catch((failure: unknown) => {
       if (controller.signal.aborted) return;
@@ -111,42 +138,44 @@ function WorkspaceHouses({ api }: { api: Api }) {
 
   function selectPin(id: string) {
     setSelection({ id, center: false });
-    const card = list.current?.querySelector(`#house-${CSS.escape(id)}`);
-    card?.querySelector<HTMLButtonElement>('h2 button')?.focus({ preventScroll: true });
-    card?.scrollIntoView({ block: 'nearest' });
+    const row = list.current?.querySelector(`#house-${CSS.escape(id)}`);
+    row?.querySelector<HTMLButtonElement>('[aria-pressed]')?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: 'nearest' });
   }
 
-  const showMap = !archived && visible.length > 0;
+  function applyFilters(next: HouseFilters) {
+    setFilters(next);
+    setFilterOpen(false);
+    if (!visible.some(house => house.syncId === selection?.id && matchesHouseFilters(house, next))) {
+      setSelection(null);
+    }
+  }
+
+  const showMap = !archived && records.some(house => !house.archived);
   return (
     <Stack spacing={2.5}>
-      <Typography variant="h4" component="h1">Houses</Typography>
-      <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
-        <FormControl size="small" sx={{ minWidth: 165 }}>
-          <InputLabel id="house-view-label">House view</InputLabel>
-          <Select labelId="house-view-label" label="House view" value={archived ? 'archived' : 'active'}
-            onChange={event => {
-              setArchived(event.target.value === 'archived');
-              setSelection(null);
-              setRecords([]);
-              setLoading(true);
-              setRefresh(value => value + 1);
-            }}>
-            <MenuItem value="active">Active houses</MenuItem>
-            <MenuItem value="archived">Archived houses</MenuItem>
-          </Select>
-        </FormControl>
+      <Typography variant="h4" component="h1">{title}</Typography>
+      <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+        <Button component={Link} to={archived ? '/' : '/archived'}>
+          {archived ? 'Back to Houses' : 'Archived houses'}
+        </Button>
+        {!archived && <Button variant={filterActive ? 'contained' : 'outlined'} aria-haspopup="dialog"
+          onClick={() => setFilterOpen(true)}>Filter</Button>}
         <Button variant="outlined" onClick={() => setRefresh(value => value + 1)}>Refresh</Button>
       </Stack>
       {error && <Alert severity="error">{error}</Alert>}
       {loading && <Typography role="status">Loading houses…</Typography>}
-      {!loading && !error && !visible.length && <Typography>No {archived ? 'archived' : 'active'} houses.</Typography>}
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: showMap ? 'minmax(0, 3fr) minmax(0, 2fr)' : '1fr' }, gap: 2, alignItems: 'start' }}>
-        {showMap && <HousesMap houses={visible} selection={selection} select={selectPin} />}
-        <Stack ref={list} spacing={2}>
-          {visible.map(house => <HouseCard key={`${loadedVersion}:${house.syncId}`} api={api} house={house}
-            selected={selection?.id === house.syncId} select={() => setSelection({ id: house.syncId, center: true })} />)}
-        </Stack>
-      </Box>
+      {showMap && <HousesMap houses={visible} selection={selection} select={selectPin} />}
+      {!loading && !error && !visible.length && <Typography>
+        {filterActive ? 'No houses match the current filters.' : `No ${archived ? 'archived' : 'active'} houses.`}
+      </Typography>}
+      <Stack ref={list} spacing={1}>
+        {visible.map(house => <HouseRow key={house.syncId} house={house} selected={selection?.id === house.syncId}
+          select={() => setSelection({ id: house.syncId, center: true })} details={() => setEditing(house.syncId)} />)}
+      </Stack>
+      {filterOpen && <HouseFilterDialog filters={filters} close={() => setFilterOpen(false)} apply={applyFilters} />}
+      {editedHouse && <HouseDetails key={editedHouse.syncId} house={editedHouse} api={api} close={() => setEditing(null)}
+        onSaved={updated => setRecords(current => current.map(house => house.syncId === updated.syncId ? updated : house))} />}
     </Stack>
   );
 }
