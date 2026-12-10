@@ -36,6 +36,11 @@ await pool.query(`
     PRIMARY KEY (issuer, subject)
   );
   ALTER TABLE workspace_members ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true;
+  CREATE TABLE IF NOT EXISTS reflo_operators (
+    issuer text NOT NULL,
+    subject text NOT NULL,
+    PRIMARY KEY (issuer, subject)
+  );
   CREATE TABLE IF NOT EXISTS workspace_access_changes (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     issuer text NOT NULL,
@@ -79,7 +84,7 @@ async function authenticate(request: IncomingMessage) {
   const token = request.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1];
   if (!token) throw new HttpError(401, 'Sign in required');
   try {
-    const { payload } = await jwtVerify<{ email_verified?: unknown; realm_access?: { roles?: unknown } }>(token, jwks, {
+    const { payload } = await jwtVerify<{ email_verified?: unknown; preferred_username?: unknown; email?: unknown; name?: unknown }>(token, jwks, {
       issuer, audience: 'reflo-sync', algorithms: ['RS256'], requiredClaims: ['sub', 'exp'],
     });
     if (!payload.sub) throw new Error('Missing subject');
@@ -102,6 +107,29 @@ async function authorize(request: IncomingMessage) {
   return { accountId: subject, workspaceId: rows[0].workspace_id };
 }
 
+
+async function isOperator(subject: string, emailVerified: unknown) {
+  if (emailVerified !== true) return false;
+  const result = await pool.query(
+    'SELECT 1 FROM reflo_operators WHERE issuer = $1 AND subject = $2', [issuer, subject],
+  );
+  return Boolean(result.rowCount);
+}
+
+async function account(request: IncomingMessage) {
+  const identity = await authenticate(request);
+  const { rows } = await pool.query<{ active: boolean }>(
+    'SELECT active FROM workspace_members WHERE issuer = $1 AND subject = $2', [issuer, identity.sub],
+  );
+  return {
+    username: typeof identity.preferred_username === 'string' ? identity.preferred_username : identity.sub,
+    name: typeof identity.name === 'string' ? identity.name : null,
+    email: typeof identity.email === 'string' ? identity.email : null,
+    emailVerified: identity.email_verified === true,
+    workspaceAccess: rows[0] ? rows[0].active ? 'active' : 'revoked' : 'waiting',
+    operator: await isOperator(identity.sub, identity.email_verified),
+  };
+}
 
 type DirectoryUser = { id: string; username: string; email?: string; emailVerified?: boolean };
 const directoryOrigin = process.env.REFLO_DIRECTORY_ORIGIN;
@@ -135,8 +163,7 @@ async function directoryUsers<T>(suffix: string): Promise<T> {
 
 async function admin(request: IncomingMessage, response: ServerResponse, url: URL) {
   const identity = await authenticate(request);
-  if (identity.email_verified !== true || !Array.isArray(identity.realm_access?.roles) ||
-      !identity.realm_access.roles.includes('reflo-operator')) {
+  if (!await isOperator(identity.sub, identity.email_verified)) {
     throw new HttpError(403, 'Operator role required');
   }
   if (request.method === 'GET' && url.pathname === '/api/admin/testers') {
@@ -324,6 +351,10 @@ createServer(async (request, response) => {
       return;
     }
     if (!request.url?.startsWith('/api/')) throw new HttpError(404, 'Not found');
+    if (request.method === 'GET' && request.url === '/api/account') {
+      json(response, 200, await account(request));
+      return;
+    }
     if (request.url.startsWith('/api/admin/')) {
       await admin(request, response, new URL(request.url, 'http://127.0.0.1'));
       return;

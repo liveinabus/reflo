@@ -17,18 +17,38 @@ Open [Houses](http://127.0.0.1:5173/) and choose **Sign in**. Keycloak imports t
 
 ## Register, verify and recover a local tester account
 
-1. Open Reflo in the browser, choose **Sign in → Register**, and enter a new synthetic username and a unique address under `example.test`. Leave the signup tab open. In [Mailpit](http://127.0.0.1:8025/), open the verification message and follow its link in the same browser profile. Keycloak handles registration, verification and recovery. Mailpit catches mail locally and does not relay it.
+1. Open Reflo in the browser, choose **Sign up**, and enter a new synthetic username and a unique address under `example.test`. Leave the signup tab open. In [Mailpit](http://127.0.0.1:8025/), open the verification message and follow its link in the same browser profile. Keycloak handles registration, verification and recovery. Mailpit catches mail locally and does not relay it.
 2. Before granting access, sign in with the verified account and confirm the API returns 403 for workspace requests. A valid Keycloak account does not confer workspace access.
-3. Open [Workspace admin](http://127.0.0.1:5173/#admin) in a separate browser profile. Sign in as `operator` with password `operator-reflo-test`. Search for the tester's exact username or email and choose **Grant access** after their email is verified. The imported operator has the `reflo-operator` realm role and no workspace membership. To give another synthetic operator this role, use the local Keycloak admin console to assign it to that verified account. The API queries the user directory with a server-only service account with the Keycloak `view-users` role.
+3. Complete the PostgreSQL bootstrap below, then open [Workspace admin](http://127.0.0.1:5173/admin) in a separate browser profile. Sign in as `operator` with password `operator-reflo-test`. Search for the tester's exact username or email and choose **Grant access** after their email is verified. The synthetic operator has no workspace membership. The API queries the user directory with a server-only service account with the Keycloak `view-users` role.
 
 4. Sign in with the invited account on Android and in the browser. Save a synthetic house on Android, refresh the browser, and edit its note. Confirm the change reaches Android and the second tester cannot see the house.
 5. Disconnect Android from the API and save an offline edit. Use **Forgot Password?** from the browser login page, open the newest reset message in Mailpit, and choose a new password. Reopening a consumed or expired link should require a fresh request. Reconnect Android and sign in with the new password under the original account, then check that the pending edit reaches the browser once.
 
 The email catcher, bootstrap credentials and self-registration settings are for this loopback Compose stack. Keycloak data in this setup is disposable when its container is removed. PostgreSQL retains the old memberships and records in its local volume, so use the new Keycloak user ID when reprovisioning a tester. Hosted HTTPS, redirect configuration and real email delivery need separate validation.
 
+## Bootstrap a local operator
+
+Use the [Keycloak admin console](http://127.0.0.1:8080/admin/) with the Compose bootstrap credentials `reflo-local-admin` / `reflo-local-admin-test`. In the **reflo** realm, open **Users**, check that **Email verified** is on and copy the operator's user ID. Fresh imports give the synthetic `operator` account the ID `33333333-3333-4333-8333-333333333333`. An existing realm may have a different ID.
+
+With the API running so the table exists, open PostgreSQL from the repository root.
+
+```powershell
+docker compose -p reflo-i28 exec db psql -U reflo -d reflo
+```
+
+Replace the example subject if your operator has a different user ID. Repeat this step for existing authorized operators migrating from the Keycloak role.
+
+```sql
+INSERT INTO reflo_operators (issuer, subject)
+VALUES ('http://127.0.0.1:8080/realms/reflo', '33333333-3333-4333-8333-333333333333')
+ON CONFLICT (issuer, subject) DO NOTHING;
+```
+
+PostgreSQL decides operator permissions independently of workspace membership. The previous Keycloak operator role grants no Reflo permissions. Remove the matching row to revoke operator access. The API checks the row on each admin request. After a role change, reload the browser so navigation reflects the current capabilities.
+
 ## Build and configure the components
 
-- **Web** — Run `npm.cmd run build` in `web` to produce the static site in `web/dist`. Set `VITE_REFLO_API_URL` before starting Vite or building the site to select an API base URL. The default is `http://127.0.0.1:8787`. Run `npm.cmd run preview` to serve the built site locally on port 4173.
+- **Web** — Run `npm.cmd run build` in `web` to produce the static site in `web/dist`. Set `VITE_REFLO_API_URL` before starting Vite or building the site to select an API base URL. The default is `http://127.0.0.1:8787`. Run `npm.cmd run preview` to serve the built site locally on port 4173. Static hosts must serve `index.html` for client routes such as `/account` and `/admin`, while serving asset files normally. The Keycloak redirect remains the site root with its callback query parameters.
 - **API** — Run `docker build -t reflo-sync-api ./sync` from the repository root to build the API image independently. Supply `DATABASE_URL`, `REFLO_OIDC_ISSUER` and, when needed, the internal signing-key URL in `REFLO_OIDC_JWKS`. Set `REFLO_WEB_ORIGINS` to a comma-separated list of exact browser origins when using different local web addresses. Compose seeds the test memberships using `REFLO_LOCAL_FIXTURES=1`.
 - **PostgreSQL** — Use the Compose database or set `DATABASE_URL` to a PostgreSQL instance reachable from the API container. Start the OIDC service before using `docker compose -p reflo-i28 up -d --build --no-deps api`. The API initializes workspace tables on startup.
 

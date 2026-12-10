@@ -1,10 +1,11 @@
 import { LngLatBounds, Map as LibreMap, Marker, NavigationControl, setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import type { House } from './api';
 
 setWorkerUrl(workerUrl);
 
-export function createHousesMap(container, records, selectHouse, onError) {
+export function createHousesMap(container: HTMLElement, records: House[], selectHouse: (id: string) => void, onError: () => void) {
   const bounds = new LngLatBounds();
   for (const { longitude, latitude } of records) bounds.extend([longitude, latitude]);
 
@@ -19,9 +20,9 @@ export function createHousesMap(container, records, selectHouse, onError) {
   map.on('webglcontextlost', onError);
   map.addControl(new NavigationControl({ showCompass: false }));
 
-  const markers = new Map();
+  const markers = new Map<string, Marker>();
   return {
-    update(next) {
+    update(next: House[]) {
       const currentIds = new Set(next.map(({ syncId }) => syncId));
       for (const [id, marker] of markers) {
         if (currentIds.has(id)) continue;
@@ -43,11 +44,11 @@ export function createHousesMap(container, records, selectHouse, onError) {
         marker.getElement().setAttribute('aria-label', `Select ${name} from map`);
       }
     },
-    select(id, center) {
+    select(id?: string, center?: boolean) {
       for (const [markerId, marker] of markers) {
         marker.getElement().setAttribute('aria-pressed', String(markerId === id));
       }
-      const marker = markers.get(id);
+      const marker = id ? markers.get(id) : undefined;
       if (center && marker) map.jumpTo({ center: marker.getLngLat(), zoom: Math.max(map.getZoom(), 14) });
     },
     remove() {
