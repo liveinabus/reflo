@@ -1,0 +1,27 @@
+.house-map {
+  height: min(60vh, 34rem);
+  border-radius: .75rem;
+  background: #e4e9e3;
+  overflow: hidden;
+}
+
+.house-pin {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: #1b543e;
+  border: 3px solid white;
+  border-radius: 50%;
+  box-shadow: 0 1px 5px #0008;
+  cursor: pointer;
+}
+
+.house-pin[aria-pressed="true"] {
+  background: #b94a20;
+  outline: 2px solid #6f2c12;
+  z-index: 1;
+}
+
+@media (max-width: 899px) {
+  .house-map { height: 34vh; min-height: 12rem; }
+}
