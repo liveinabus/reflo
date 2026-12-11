@@ -80,7 +80,8 @@ export function AppShell() {
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
         {loading ? <CircularProgress aria-label="Loading account" /> : (
           <Routes>
-            <Route path="/" element={<Houses />} />
+            <Route path="/" element={<Houses key="active" />} />
+            <Route path="/archived" element={<Houses key="archived" archived />} />
             <Route path="/account" element={<Account preference={preference} changeTheme={changeTheme} />} />
             <Route path="/admin" element={<Admin />} />
             <Route path="*" element={<Navigate to="/" replace />} />

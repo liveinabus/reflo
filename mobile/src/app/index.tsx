@@ -71,10 +71,14 @@ function Reflo({ items }: Pick<HouseProject, 'items'>) {
     setEditor({ coordinate });
   }
 
+  function centerItem(item: LocationItem) {
+    setAdding(false);
+    camera.current?.easeTo({ center: [item.longitude, item.latitude], duration: 250 });
+  }
+
   function editItem(item: LocationItem) {
     const coordinate: LngLat = [item.longitude, item.latitude];
     setAdding(false);
-    camera.current?.easeTo({ center: coordinate, zoom: 15, duration: 250 });
     setEditor({ coordinate, item });
   }
 
@@ -189,7 +193,10 @@ function Reflo({ items }: Pick<HouseProject, 'items'>) {
                 lngLat={[item.longitude, item.latitude]}
                 accessibilityLabel={item.name}
                 accessibilityRole="button"
-                onPress={() => editItem(item)}
+                onPress={() => {
+                  centerItem(item);
+                  editItem(item);
+                }}
               >
                 <View style={styles.marker}><View style={styles.markerDot} /></View>
               </Marker>
@@ -257,17 +264,21 @@ function Reflo({ items }: Pick<HouseProject, 'items'>) {
             ? 'No houses match the current filters. Adjust or clear them to see more houses.'
             : `Drop a pin or press and hold on the map to save a ${list.itemLabel}.`}</Text>}
           renderItem={({ item }) => (
-            <Pressable accessibilityRole="button" style={styles.row} onPress={() => editItem(item)}>
-              <View style={styles.rowText}>
+            <View style={styles.row}>
+              <Pressable accessibilityRole="button" accessibilityHint="Centers the map on this house"
+                style={styles.rowText} onPress={() => centerItem(item)}>
                 <Text style={styles.itemName}>{item.name}</Text>
                 {list.criteria.map((definition) => (
                   <Text key={definition.key} style={styles.secondary}>
                     {formatCriterion(definition, item.criteria[definition.key])}
                   </Text>
                 ))}
-              </View>
-              <Text style={styles.chevron}>›</Text>
-            </Pressable>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Details for ${item.name}`}
+                style={styles.detailsButton} onPress={() => editItem(item)}>
+                <Text accessible={false} style={styles.detailsIcon}>ⓘ</Text>
+              </Pressable>
+            </View>
           )}
         />
       </View>
@@ -414,8 +425,9 @@ const styles = StyleSheet.create({
   itemList: { flex: 1 },
   secondary: { color: '#475951', fontSize: 14 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, borderBottomColor: '#d8e0d8', borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 6 },
-  rowText: { flex: 1, gap: 2 },
+  rowText: { flex: 1, gap: 2, minHeight: 48, justifyContent: 'center' },
   itemName: { color: '#17392d', fontSize: 17, fontWeight: '700' },
-  chevron: { color: '#1b543e', fontSize: 26 },
+  detailsButton: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  detailsIcon: { color: '#1b543e', fontSize: 24 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
 });

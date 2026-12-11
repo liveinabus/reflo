@@ -49,7 +49,7 @@ export function createHousesMap(container: HTMLElement, records: House[], select
         marker.getElement().setAttribute('aria-pressed', String(markerId === id));
       }
       const marker = id ? markers.get(id) : undefined;
-      if (center && marker) map.jumpTo({ center: marker.getLngLat(), zoom: Math.max(map.getZoom(), 14) });
+      if (center && marker) map.jumpTo({ center: marker.getLngLat(), zoom: map.getZoom() });
     },
     remove() {
       for (const marker of markers.values()) marker.remove();

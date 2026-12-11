@@ -46,15 +46,19 @@ export function HousesMap({ houses, selection, select }: {
     };
   }, []);
 
-  useEffect(() => {
+  const refreshMarkers = useEffectEvent(() => {
     map.current?.update(houses);
+    map.current?.select(selection?.id, false);
+  });
+  useEffect(() => {
+    refreshMarkers();
   }, [houses]);
   useEffect(() => {
     map.current?.select(selection?.id, selection?.center);
-  }, [houses, selection]);
+  }, [selection]);
 
   return (
-    <Box component="section" aria-label="Saved houses map" sx={{ position: { md: 'sticky' }, top: 16, minWidth: 0 }}>
+    <Box component="section" aria-label="Saved houses map" sx={{ minWidth: 0 }}>
       <div ref={container} className="house-map" hidden={failed} />
       {unavailable && <Alert severity="warning">Basemap unavailable. You can still use the houses list.</Alert>}
     </Box>
