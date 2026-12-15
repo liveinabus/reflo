@@ -19,6 +19,11 @@ export type House = {
   archived: boolean;
 };
 
+export type HouseEdit = Pick<House, 'name' | 'listingUrl' | 'notes' | 'revision'> & {
+  visitStatus: string | null;
+  accessScore: number | null;
+};
+
 export type Tester = {
   id: string;
   username: string;
@@ -30,7 +35,7 @@ export type Tester = {
 const base = (import.meta.env.VITE_REFLO_API_URL || 'http://127.0.0.1:8787').replace(/\/+$/, '');
 
 export class ApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, public readonly server?: House) {
     super(message);
   }
 }
@@ -48,7 +53,7 @@ export function createApi(token: string, onExpired: () => void) {
     const data = await response.json();
     if (!response.ok) {
       if (response.status === 401) onExpired();
-      throw new ApiError(response.status, data.error || 'Request failed.');
+      throw new ApiError(response.status, data.error || 'Request failed.', data.server);
     }
     return data as T;
   }
@@ -56,8 +61,8 @@ export function createApi(token: string, onExpired: () => void) {
   return {
     account: (signal?: AbortSignal) => request<Account>('/api/account', undefined, signal),
     houses: (signal?: AbortSignal) => request<House[]>('/api/houses', undefined, signal),
-    saveNote: (id: string, notes: string, revision: number) =>
-      request<House>(`/api/houses/${encodeURIComponent(id)}/note`, { notes, revision }),
+    saveHouse: (id: string, details: HouseEdit) =>
+      request<House>(`/api/houses/${encodeURIComponent(id)}`, details),
     findTesters: (search: string, signal?: AbortSignal) =>
       request<Tester[]>('/api/admin/testers?' + new URLSearchParams({ search }), undefined, signal),
     changeAccess: (id: string, active: boolean) =>

@@ -5,7 +5,7 @@ import {
 import { useState } from 'react';
 import type { House } from './api';
 
-const visitStatuses = [
+export const visitStatuses = [
   { id: 'shortlisted', label: 'Shortlisted' },
   { id: 'to-visit', label: 'To visit' },
   { id: 'visited', label: 'Visited' },

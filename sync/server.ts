@@ -242,6 +242,28 @@ function parseUpload(value: unknown): Upload {
     listingUrl, notes, criteria: criteria as House['criteria'], revision, archived } };
 }
 
+function parseHouseDetails(body: Record<string, unknown>, house: House) {
+  const { name, listingUrl, notes, visitStatus, accessScore } = body;
+  if (typeof name !== 'string' || !name.trim() || typeof notes !== 'string' ||
+      (listingUrl !== null && typeof listingUrl !== 'string') ||
+      (visitStatus !== null && !['shortlisted', 'to-visit', 'visited', 'ruled-out'].some(id => id === visitStatus)) ||
+      (accessScore !== null && !isRevision(accessScore)) ||
+      (typeof accessScore === 'number' && accessScore > 10)) {
+    throw new HttpError(400, 'Invalid house details');
+  }
+  const link = listingUrl?.trim() || null;
+  if (link) {
+    const url = URL.parse(link);
+    if (!url || !['http:', 'https:'].includes(url.protocol) || !url.hostname) {
+      throw new HttpError(400, 'Invalid listing URL');
+    }
+  }
+  const criteria: House['criteria'] = { ...house.criteria, accessScore: accessScore as number | null };
+  if (typeof visitStatus === 'string') criteria.visitStatus = visitStatus;
+  else delete criteria.visitStatus;
+  return { name: name.trim(), listingUrl: link, notes, criteria };
+}
+
 async function readJson(request: IncomingMessage): Promise<unknown> {
   if (request.headers['content-type']?.split(';')[0] !== 'application/json') {
     throw new HttpError(415, 'Use application/json');
@@ -384,8 +406,8 @@ createServer(async (request, response) => {
       }
       return;
     }
-    const noteRoute = request.url?.match(/^\/api\/houses\/([a-f0-9]{32})\/note$/);
-    if (request.method === 'PATCH' && noteRoute) {
+    const houseRoute = request.url?.match(/^\/api\/houses\/([a-f0-9]{32})(\/note)?$/);
+    if (request.method === 'PATCH' && houseRoute) {
       const body = await readJson(request);
       if (!isObject(body) || typeof body.notes !== 'string' || !isRevision(body.revision)) {
         throw new HttpError(400, 'Invalid note edit');
@@ -393,10 +415,11 @@ createServer(async (request, response) => {
       const { notes, revision } = body;
       const result = await withWrite(async (client) => {
         await requireActive(client, session.accountId);
-        const house = await getHouse(client, workspaceId, noteRoute[1]);
+        const house = await getHouse(client, workspaceId, houseRoute[1]);
         if (!house) throw new HttpError(404, 'House not found');
         if (house.revision !== revision) return { server: house } as const;
-        const saved = { ...house, notes, revision: revision + 1 };
+        const fields = houseRoute[2] ? { notes } : parseHouseDetails(body, house);
+        const saved = { ...house, ...fields, revision: revision + 1 };
         await client.query('UPDATE workspace_houses SET document = $3 WHERE workspace_id = $1 AND id = $2',
           [workspaceId, house.syncId, JSON.stringify(saved)]);
         return { saved } as const;
