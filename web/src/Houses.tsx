@@ -5,7 +5,7 @@ import {
 } from '@mui/material';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { ApiError, type Api, type House } from './api';
+import { ApiError, type Api, type House, type HousePlacement, type PinLocation } from './api';
 import { HouseFilterDialog, houseVisitStatus, initialFilters, matchesHouseFilters, visitStatuses, type HouseFilters } from './HouseFilters';
 import { HousesMap, type Selection } from './HousesMap';
 import { useSession } from './session';
@@ -42,21 +42,24 @@ function HouseRow({ house, selected, select, details }: {
   );
 }
 
-function HouseDetails({ house, api, close, onSaved }: {
-  house: House; api: Api; close: () => void; onSaved: (updated: House) => void;
-}) {
-  const [name, setName] = useState(house.name);
-  const [listingUrl, setListingUrl] = useState(house.listingUrl ?? '');
-  const [visitStatus, setVisitStatus] = useState<string>(houseVisitStatus(house)?.id ?? '');
-  const [score, setScore] = useState(String(house.criteria.accessScore ?? ''));
+function HouseDetails({ house, placement, api, close, onSaved }: {
+  api: Api; close: () => void; onSaved: (updated: House) => void;
+} & ({ house: House; placement?: never } | { house?: never; placement: HousePlacement })) {
+  const [name, setName] = useState(house?.name ?? '');
+  const [listingUrl, setListingUrl] = useState(house?.listingUrl ?? '');
+  const [visitStatus, setVisitStatus] = useState<string>(house ? houseVisitStatus(house)?.id ?? '' : '');
+  const [score, setScore] = useState(String(house?.criteria.accessScore ?? ''));
   const [server, setServer] = useState<House>();
-  const [notes, setNotes] = useState(house.notes);
-  const [revision, setRevision] = useState(house.revision);
+  const [notes, setNotes] = useState(house?.notes ?? '');
+  const [revision, setRevision] = useState(house?.revision ?? 0);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
+  const pending = useRef(false);
+  const [retryingCreate, setRetryingCreate] = useState(false);
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (pending.current) return;
     if (!name.trim()) {
       setMessage('Enter a name for this house.');
       return;
@@ -73,11 +76,14 @@ function HouseDetails({ house, api, close, onSaved }: {
       setMessage('Access road must be a whole number from 0 to 10, or blank.');
       return;
     }
+    pending.current = true;
+    if (placement) setRetryingCreate(true);
     setSaving(true);
     try {
-      const updated = await api.saveHouse(house.syncId, {
-        name: name.trim(), listingUrl: link || null, notes, revision, visitStatus: visitStatus || null, accessScore,
-      });
+      const details = { name: name.trim(), listingUrl: link || null, notes, visitStatus: visitStatus || null, accessScore };
+      const updated = placement
+        ? await api.createHouse(placement, details)
+        : await api.saveHouse(house.syncId, { ...details, revision });
       setRevision(updated.revision);
       onSaved(updated);
       setMessage('Saved.');
@@ -86,29 +92,31 @@ function HouseDetails({ house, api, close, onSaved }: {
         setServer(error.server);
         setMessage('This house changed on the server. Your draft is still in the fields above.');
       } else {
-        setMessage('Could not save. Try again.');
+        setMessage(placement ? 'Could not confirm the save. Retry to save the same pin.' : 'Could not save. Try again.');
       }
     } finally {
+      pending.current = false;
       setSaving(false);
     }
   }
 
   return (
     <Dialog open onClose={saving ? undefined : close} aria-labelledby="house-details-title" fullWidth maxWidth="sm">
-      <DialogTitle id="house-details-title">{house.name}</DialogTitle>
+      <DialogTitle id="house-details-title">{house?.name ?? 'New house'}</DialogTitle>
       <form onSubmit={save}>
         <DialogContent>
           <Stack spacing={2}>
-            <TextField label="House name" value={name} onChange={event => setName(event.target.value)} />
-            <TextField label="Listing URL (optional)" value={listingUrl} onChange={event => setListingUrl(event.target.value)} />
-            <TextField id="house-visit-status" select label="Visit status" value={visitStatus}
+            {placement && <Typography variant="body2">{placement.latitude.toFixed(5)}, {placement.longitude.toFixed(5)}</Typography>}
+            <TextField disabled={retryingCreate} label="House name" value={name} onChange={event => setName(event.target.value)} />
+            <TextField disabled={retryingCreate} label="Listing URL (optional)" value={listingUrl} onChange={event => setListingUrl(event.target.value)} />
+            <TextField disabled={retryingCreate} id="house-visit-status" select label="Visit status" value={visitStatus}
               onChange={event => setVisitStatus(event.target.value)}>
               <MenuItem value="">Unset</MenuItem>
               {visitStatuses.map(({ id, label }) => <MenuItem key={id} value={id}>{label}</MenuItem>)}
             </TextField>
-            <TextField label="Access road" value={score} onChange={event => setScore(event.target.value)}
+            <TextField disabled={retryingCreate} label="Access road" value={score} onChange={event => setScore(event.target.value)}
               slotProps={{ htmlInput: { inputMode: 'numeric' } }} helperText="0 means no access road. Leave blank if unknown." />
-            <TextField fullWidth multiline minRows={3} label="Notes" value={notes} onChange={event => setNotes(event.target.value)} />
+            <TextField disabled={retryingCreate} fullWidth multiline minRows={3} label="Notes" value={notes} onChange={event => setNotes(event.target.value)} />
             {message && <Typography role="status" variant="body2">{message}</Typography>}
             {server && (
               <Paper component="section" variant="outlined" aria-labelledby="server-version-title" sx={{ p: 2, overflowWrap: 'anywhere' }}>
@@ -123,8 +131,8 @@ function HouseDetails({ house, api, close, onSaved }: {
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={close} disabled={saving}>Close</Button>
-          <Button variant="contained" type="submit" disabled={saving || Boolean(server)}>Save changes</Button>
+          <Button onClick={close} disabled={saving}>{placement ? 'Cancel' : 'Close'}</Button>
+          <Button variant="contained" type="submit" disabled={saving || Boolean(server)}>{placement ? retryingCreate ? 'Retry save' : 'Save house' : 'Save changes'}</Button>
         </DialogActions>
       </form>
     </Dialog>
@@ -147,11 +155,15 @@ export function Houses({ archived = false }: { archived?: boolean }) {
 function WorkspaceHouses({ api, archived, title }: { api: Api; archived: boolean; title: string }) {
   const [records, setRecords] = useState<House[]>([]);
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [placing, setPlacing] = useState(false);
+  const [placement, setPlacement] = useState<HousePlacement>();
+  const [creationMessage, setCreationMessage] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
   const [filters, setFilters] = useState(initialFilters);
   const [filterOpen, setFilterOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
   const visible = useMemo(() => records.filter(house => Boolean(house.archived) === archived
     && (archived || matchesHouseFilters(house, filters))), [records, archived, filters]);
@@ -175,7 +187,10 @@ function WorkspaceHouses({ api, archived, title }: { api: Api; archived: boolean
       }
       setError(failure instanceof ApiError && failure.status === 403 ? 'Workspace access is unavailable.' : 'Could not load houses. Try Refresh.');
     }).finally(() => {
-      if (!controller.signal.aborted) setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoaded(true);
+        setLoading(false);
+      }
     });
     return () => controller.abort();
   }, [api, refresh]);
@@ -195,7 +210,18 @@ function WorkspaceHouses({ api, archived, title }: { api: Api; archived: boolean
     }
   }
 
-  const showMap = !archived && records.some(house => !house.archived);
+  function placePin(point: PinLocation) {
+    setPlacement({ longitude: point.longitude, latitude: point.latitude, syncId: crypto.randomUUID().replaceAll('-', '') });
+    setPlacing(false);
+  }
+
+  function created(house: House) {
+    setRecords(current => [house, ...current.filter(row => row.syncId !== house.syncId)]);
+    setPlacement(undefined);
+    const matches = matchesHouseFilters(house, filters);
+    if (matches) setSelection({ id: house.syncId, center: false });
+    setCreationMessage(matches ? 'House saved.' : 'House saved. The current filters hide it.');
+  }
   return (
     <Stack spacing={2.5}>
       <Typography variant="h4" component="h1">{title}</Typography>
@@ -205,11 +231,17 @@ function WorkspaceHouses({ api, archived, title }: { api: Api; archived: boolean
         </Button>
         {!archived && <Button variant={filterActive ? 'contained' : 'outlined'} aria-haspopup="dialog"
           onClick={() => setFilterOpen(true)}>Filter</Button>}
+        {!archived && <Button variant="contained" disabled={loading} onClick={() => {
+          setPlacing(!placing);
+          setCreationMessage('');
+        }}>{placing ? 'Cancel placement' : 'Drop a pin'}</Button>}
         <Button variant="outlined" onClick={() => setRefresh(value => value + 1)}>Refresh</Button>
       </Stack>
       {error && <Alert severity="error">{error}</Alert>}
       {loading && <Typography role="status">Loading houses…</Typography>}
-      {showMap && <HousesMap houses={visible} selection={selection} select={selectPin} />}
+      {placing && <Typography role="status">Choose a point on the map.</Typography>}
+      {creationMessage && <Alert severity="success">{creationMessage}</Alert>}
+      {!archived && loaded && <HousesMap houses={visible} selection={selection} select={selectPin} placing={placing} place={placePin} />}
       {!loading && !error && !visible.length && <Typography>
         {filterActive ? 'No houses match the current filters.' : `No ${archived ? 'archived' : 'active'} houses.`}
       </Typography>}
@@ -218,6 +250,7 @@ function WorkspaceHouses({ api, archived, title }: { api: Api; archived: boolean
           select={() => setSelection({ id: house.syncId, center: true })} details={() => setEditing(house.syncId)} />)}
       </Stack>
       {filterOpen && <HouseFilterDialog filters={filters} close={() => setFilterOpen(false)} apply={applyFilters} />}
+      {placement && <HouseDetails placement={placement} api={api} close={() => setPlacement(undefined)} onSaved={created} />}
       {editedHouse && <HouseDetails key={editedHouse.syncId} house={editedHouse} api={api} close={() => setEditing(null)}
         onSaved={updated => setRecords(current => current.map(house => house.syncId === updated.syncId ? updated : house))} />}
     </Stack>

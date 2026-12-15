@@ -5,6 +5,8 @@
   overflow: hidden;
 }
 
+.placing .house-map .maplibregl-canvas { cursor: crosshair; }
+
 .house-pin {
   width: 28px;
   height: 28px;
