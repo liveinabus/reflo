@@ -26,8 +26,8 @@ export default function ArchivedHousesScreen() {
           contentContainerStyle={styles.content}
           ListEmptyComponent={<Text style={styles.details}>No archived houses.</Text>}
           renderItem={({ item }) => (
-            <Pressable accessibilityRole="button" style={styles.row} onPress={() => setEditor(item)}>
-              <Text style={styles.name}>{item.name}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${item.name}`} style={styles.row} onPress={() => setEditor(item)}>
+              <Text style={styles.name}>{item.name} <Text accessible={false}>✎</Text></Text>
               {housesList.criteria.map((criterion) => (
                 <Text key={criterion.key} style={styles.details}>
                   {formatCriterion(criterion, item.criteria[criterion.key])}

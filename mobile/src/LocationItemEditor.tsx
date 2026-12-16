@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { LocationItem, LocationItemDetails } from './locationItems';
@@ -93,9 +93,14 @@ export function LocationItemEditor({ list, item, onClose, onSave }: Props) {
   return (
     <Modal animationType="slide" onRequestClose={close}>
       <SafeAreaView style={styles.screen}>
-        <KeyboardAvoidingView style={styles.screen}>
-          <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+        <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={styles.header}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Back" disabled={saving} onPress={close} style={styles.back}>
+              <Text accessible={false} style={styles.arrow}>←</Text>
+            </Pressable>
             <Text accessibilityRole="header" style={styles.title}>{item ? 'Edit' : 'New'} {list.itemLabel}</Text>
+          </View>
+          <ScrollView style={styles.body} contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
             <Text style={styles.label}>{nameLabel}</Text>
             <TextInput accessibilityLabel={nameLabel} style={styles.input} value={name} onChangeText={setName} editable={!saving} />
             <Text style={styles.label}>Listing URL (optional)</Text>
@@ -139,21 +144,18 @@ export function LocationItemEditor({ list, item, onClose, onSave }: Props) {
               }
             })}
             {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
-            <View style={styles.actions}>
-              <Pressable accessibilityRole="button" disabled={saving} onPress={close} style={styles.cancel}>
-                <Text style={styles.label}>Cancel</Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" disabled={saving} onPress={() => submit()} style={styles.save}>
-                <Text style={styles.saveText}>{saving ? 'Saving…' : `Save ${list.itemLabel}`}</Text>
-              </Pressable>
-            </View>
+          </ScrollView>
+          <View style={styles.actions}>
             {item ? (
               <Pressable accessibilityRole="button" disabled={saving}
                 onPress={() => submit(!item.archived)} style={styles.archive}>
-                <Text style={styles.label}>{item.archived ? 'Restore house' : 'Archive house'}</Text>
+                <Text style={styles.label}>{item.archived ? 'Restore' : 'Archive'}</Text>
               </Pressable>
             ) : null}
-          </ScrollView>
+            <Pressable accessibilityRole="button" disabled={saving} onPress={() => submit()} style={styles.save}>
+              <Text style={styles.saveText}>{saving ? 'Saving…' : 'Save'}</Text>
+            </Pressable>
+          </View>
         </KeyboardAvoidingView>
       </SafeAreaView>
     </Modal>
@@ -162,8 +164,12 @@ export function LocationItemEditor({ list, item, onClose, onSave }: Props) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#f8f7f2' },
-  form: { padding: 24, gap: 9 },
-  title: { color: '#17392d', fontSize: 30, fontWeight: '700', marginBottom: 9 },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 8, gap: 8 },
+  back: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  arrow: { color: '#17392d', fontSize: 28 },
+  body: { flex: 1 },
+  form: { padding: 24, paddingBottom: 32, gap: 9 },
+  title: { color: '#17392d', fontSize: 30, fontWeight: '700', flexShrink: 1 },
   label: { color: '#17392d', fontSize: 15, fontWeight: '600' },
   input: { backgroundColor: '#fff', borderColor: '#c3cec6', borderWidth: 1, borderRadius: 10, padding: 12, color: '#172c24', fontSize: 16, marginBottom: 9 },
   notes: { minHeight: 100, textAlignVertical: 'top' },
@@ -174,9 +180,8 @@ const styles = StyleSheet.create({
   selectedChoice: { backgroundColor: '#1b543e' },
   selectedText: { color: '#fff' },
   error: { color: '#a12525' },
-  actions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 14 },
-  cancel: { padding: 14 },
-  archive: { minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 14 },
-  save: { backgroundColor: '#1b543e', borderRadius: 12, padding: 14 },
+  actions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 14, paddingHorizontal: 24, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#c3cec6' },
+  archive: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 14 },
+  save: { backgroundColor: '#1b543e', borderRadius: 12, minHeight: 48, justifyContent: 'center', padding: 14 },
   saveText: { color: '#fff', fontSize: 16, fontWeight: '700' },
 });

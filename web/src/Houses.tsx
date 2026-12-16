@@ -1,4 +1,4 @@
-import InfoOutlined from '@mui/icons-material/InfoOutlined';
+import FilterList from '@mui/icons-material/FilterList';
 import {
   Alert, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Paper,
   Stack, TextField, Typography,
@@ -35,8 +35,8 @@ function HouseRow({ house, selected, select, details }: {
             sx={{ flex: 1, minWidth: 0, p: 2, justifyContent: 'flex-start', textAlign: 'left' }}>
             {content}
           </ButtonBase>}
-      <IconButton aria-label={`Details for ${house.name}`} onClick={details} sx={{ width: 48, height: 48 }}>
-        <InfoOutlined />
+      <IconButton aria-label={`Edit ${house.name}`} onClick={details} sx={{ width: 48, height: 48 }}>
+        <span aria-hidden="true">✎</span>
       </IconButton>
     </Paper>
   );
@@ -138,7 +138,7 @@ function HouseDetails({ house, placement, api, close, onSaved }: {
         </DialogContent>
         <DialogActions>
           <Button onClick={close} disabled={saving}>{placement ? 'Cancel' : 'Close'}</Button>
-          <Button variant="contained" type="submit" disabled={saving || Boolean(server)}>{placement ? retryingCreate ? 'Retry save' : 'Save house' : 'Save changes'}</Button>
+          <Button variant="contained" type="submit" disabled={saving || Boolean(server)}>{placement && retryingCreate ? 'Retry save' : 'Save'}</Button>
         </DialogActions>
       </form>
     </Dialog>
@@ -205,7 +205,13 @@ function WorkspaceHouses({ api, archived, title }: { api: Api; archived: boolean
     setSelection({ id, center: false });
     const row = list.current?.querySelector(`#house-${CSS.escape(id)}`);
     row?.querySelector<HTMLButtonElement>('[aria-pressed]')?.focus({ preventScroll: true });
-    row?.scrollIntoView({ block: 'nearest' });
+    const scroller = list.current;
+    if (row && scroller) {
+      const rowBounds = row.getBoundingClientRect();
+      const listBounds = scroller.getBoundingClientRect();
+      if (rowBounds.top < listBounds.top) scroller.scrollTop += rowBounds.top - listBounds.top;
+      else if (rowBounds.bottom > listBounds.bottom) scroller.scrollTop += rowBounds.bottom - listBounds.bottom;
+    }
   }
 
   function applyFilters(next: HouseFilters) {
@@ -229,15 +235,17 @@ function WorkspaceHouses({ api, archived, title }: { api: Api; archived: boolean
     setCreationMessage(matches ? 'House saved.' : 'House saved. The current filters hide it.');
   }
   return (
-    <Stack spacing={2.5}>
-      <Typography variant="h4" component="h1">{title}</Typography>
+    <Stack spacing={archived ? 2.5 : 1.5} sx={archived ? undefined : {
+      flex: 1, minHeight: 0, '& > :not([data-house-list])': { flexShrink: 0 },
+    }}>
+      {archived && <Typography variant="h4" component="h1">{title}</Typography>}
       <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
         <Button component={Link} to={archived ? '/' : '/archived'}>
           {archived ? 'Back to Houses' : 'Archived houses'}
         </Button>
-        {!archived && <Button variant={filterActive ? 'contained' : 'outlined'} aria-haspopup="dialog"
+        {!archived && <Button variant={filterActive ? 'contained' : 'outlined'} aria-haspopup="dialog" startIcon={<FilterList />}
           onClick={() => setFilterOpen(true)}>Filter</Button>}
-        {!archived && <Button variant="contained" disabled={loading} onClick={() => {
+        {!archived && <Button variant="contained" startIcon={<span aria-hidden="true">{placing ? '×' : '+'}</span>} disabled={loading} onClick={() => {
           setPlacing(!placing);
           setCreationMessage('');
         }}>{placing ? 'Cancel placement' : 'Drop a pin'}</Button>}
@@ -251,7 +259,8 @@ function WorkspaceHouses({ api, archived, title }: { api: Api; archived: boolean
       {!loading && !error && !visible.length && <Typography>
         {filterActive ? 'No houses match the current filters.' : `No ${archived ? 'archived' : 'active'} houses.`}
       </Typography>}
-      <Stack ref={list} spacing={1}>
+      <Stack ref={list} component="section" aria-label={title} tabIndex={archived ? undefined : 0} data-house-list spacing={1}
+        sx={archived ? undefined : { flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehaviorY: 'contain', '& > *': { flexShrink: 0 } }}>
         {visible.map(house => <HouseRow key={house.syncId} house={house} selected={selection?.id === house.syncId}
           select={() => setSelection({ id: house.syncId, center: true })} details={() => setEditing(house.syncId)} />)}
       </Stack>

@@ -274,9 +274,9 @@ function Reflo({ items }: Pick<HouseProject, 'items'>) {
                   </Text>
                 ))}
               </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={`Details for ${item.name}`}
+              <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${item.name}`}
                 style={styles.detailsButton} onPress={() => editItem(item)}>
-                <Text accessible={false} style={styles.detailsIcon}>ⓘ</Text>
+                <Text accessible={false} style={styles.detailsIcon}>✎</Text>
               </Pressable>
             </View>
           )}
