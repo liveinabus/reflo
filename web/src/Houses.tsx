@@ -5,7 +5,7 @@ import {
 } from '@mui/material';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { ApiError, type Api, type House, type HousePlacement, type PinLocation } from './api';
+import { ApiError, type Api, type House, type HousePlacement, type HouseEdit, type PinLocation } from './api';
 import { HouseFilterDialog, houseVisitStatus, initialFilters, matchesHouseFilters, visitStatuses, type HouseFilters } from './HouseFilters';
 import { HousesMap, type Selection } from './HousesMap';
 import { useSession } from './session';
@@ -55,6 +55,7 @@ function HouseDetails({ house, placement, api, close, onSaved }: {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const pending = useRef(false);
+  const submittedCreate = useRef<Omit<HouseEdit, 'revision'>>(undefined);
   const [retryingCreate, setRetryingCreate] = useState(false);
 
   async function save(event: FormEvent) {
@@ -77,21 +78,26 @@ function HouseDetails({ house, placement, api, close, onSaved }: {
       return;
     }
     pending.current = true;
-    if (placement) setRetryingCreate(true);
     setSaving(true);
     try {
       const details = { name: name.trim(), listingUrl: link || null, notes, visitStatus: visitStatus || null, accessScore };
+      if (placement) submittedCreate.current ??= details;
       const updated = placement
-        ? await api.createHouse(placement, details)
+        ? await api.createHouse(placement, submittedCreate.current ?? details)
         : await api.saveHouse(house.syncId, { ...details, revision });
       setRevision(updated.revision);
       onSaved(updated);
       setMessage('Saved.');
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409 && error.server) {
+      if (placement && !retryingCreate && error instanceof ApiError &&
+          error.status === 400 && error.code === 'house_validation') {
+        submittedCreate.current = undefined;
+        setMessage(error.message);
+      } else if (error instanceof ApiError && error.status === 409 && error.server) {
         setServer(error.server);
         setMessage('This house changed on the server. Your draft is still in the fields above.');
       } else {
+        if (placement) setRetryingCreate(true);
         setMessage(placement ? 'Could not confirm the save. Retry to save the same pin.' : 'Could not save. Try again.');
       }
     } finally {
@@ -107,16 +113,16 @@ function HouseDetails({ house, placement, api, close, onSaved }: {
         <DialogContent>
           <Stack spacing={2}>
             {placement && <Typography variant="body2">{placement.latitude.toFixed(5)}, {placement.longitude.toFixed(5)}</Typography>}
-            <TextField disabled={retryingCreate} label="House name" value={name} onChange={event => setName(event.target.value)} />
-            <TextField disabled={retryingCreate} label="Listing URL (optional)" value={listingUrl} onChange={event => setListingUrl(event.target.value)} />
-            <TextField disabled={retryingCreate} id="house-visit-status" select label="Visit status" value={visitStatus}
+            <TextField disabled={saving || retryingCreate} label="House name" value={name} onChange={event => setName(event.target.value)} />
+            <TextField disabled={saving || retryingCreate} label="Listing URL (optional)" value={listingUrl} onChange={event => setListingUrl(event.target.value)} />
+            <TextField disabled={saving || retryingCreate} id="house-visit-status" select label="Visit status" value={visitStatus}
               onChange={event => setVisitStatus(event.target.value)}>
               <MenuItem value="">Unset</MenuItem>
               {visitStatuses.map(({ id, label }) => <MenuItem key={id} value={id}>{label}</MenuItem>)}
             </TextField>
-            <TextField disabled={retryingCreate} label="Access road" value={score} onChange={event => setScore(event.target.value)}
+            <TextField disabled={saving || retryingCreate} label="Access road" value={score} onChange={event => setScore(event.target.value)}
               slotProps={{ htmlInput: { inputMode: 'numeric' } }} helperText="0 means no access road. Leave blank if unknown." />
-            <TextField disabled={retryingCreate} fullWidth multiline minRows={3} label="Notes" value={notes} onChange={event => setNotes(event.target.value)} />
+            <TextField disabled={saving || retryingCreate} fullWidth multiline minRows={3} label="Notes" value={notes} onChange={event => setNotes(event.target.value)} />
             {message && <Typography role="status" variant="body2">{message}</Typography>}
             {server && (
               <Paper component="section" variant="outlined" aria-labelledby="server-version-title" sx={{ p: 2, overflowWrap: 'anywhere' }}>

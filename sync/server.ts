@@ -74,9 +74,11 @@ if (process.env.REFLO_LOCAL_FIXTURES === '1') {
 
 class HttpError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  readonly code?: string;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -249,13 +251,13 @@ function parseHouseDetails(body: Record<string, unknown>, existingCriteria: Hous
       (visitStatus !== null && !['shortlisted', 'to-visit', 'visited', 'ruled-out'].some(id => id === visitStatus)) ||
       (accessScore !== null && !isRevision(accessScore)) ||
       (typeof accessScore === 'number' && accessScore > 10)) {
-    throw new HttpError(400, 'Invalid house details');
+    throw new HttpError(400, 'Check the house name, visit status, and access-road score. Scores must be whole numbers from 0 to 10 or blank.', 'house_validation');
   }
   const link = listingUrl?.trim() || null;
   if (link) {
     const url = URL.parse(link);
     if (!url || !['http:', 'https:'].includes(url.protocol) || !url.hostname) {
-      throw new HttpError(400, 'Invalid listing URL');
+      throw new HttpError(400, 'Enter a full listing URL beginning with https:// or http://.', 'house_validation');
     }
   }
   const criteria: House['criteria'] = { ...existingCriteria, accessScore: accessScore as number | null };
@@ -400,7 +402,7 @@ createServer(async (request, response) => {
       let change: Upload;
       if (creating) {
         if (!isObject(body) || !isId(body.syncId) || !inRange(body.longitude, -180, 180) ||
-            !inRange(body.latitude, -90, 90)) throw new HttpError(400, 'Invalid house location');
+            !inRange(body.latitude, -90, 90)) throw new HttpError(400, 'Choose a valid point on the map and try again.', 'house_validation');
         change = {
           operationId: body.syncId,
           house: {
@@ -446,7 +448,7 @@ createServer(async (request, response) => {
     }
     throw new HttpError(404, 'Not found');
   } catch (error) {
-    if (error instanceof HttpError) json(response, error.status, { error: error.message });
+    if (error instanceof HttpError) json(response, error.status, { error: error.message, code: error.code });
     else {
       console.error(error);
       json(response, 500, { error: 'Local sync failed' });

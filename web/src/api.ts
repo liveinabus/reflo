@@ -38,7 +38,7 @@ export type Tester = {
 const base = (import.meta.env.VITE_REFLO_API_URL || 'http://127.0.0.1:8787').replace(/\/+$/, '');
 
 export class ApiError extends Error {
-  constructor(public readonly status: number, message: string, public readonly server?: House) {
+  constructor(public readonly status: number, message: string, public readonly server?: House, public readonly code?: string) {
     super(message);
   }
 }
@@ -56,7 +56,7 @@ export function createApi(token: string, onExpired: () => void) {
     const data = await response.json();
     if (!response.ok) {
       if (response.status === 401) onExpired();
-      throw new ApiError(response.status, data.error || 'Request failed.', data.server);
+      throw new ApiError(response.status, data.error || 'Request failed.', data.server, data.code);
     }
     return data as T;
   }
