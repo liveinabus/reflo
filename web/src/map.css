@@ -1,5 +1,5 @@
 .house-map {
-  height: min(60vh, 34rem);
+  height: min(48dvh, 30rem);
   border-radius: .75rem;
   background: #e4e9e3;
   overflow: hidden;
@@ -25,5 +25,5 @@
 }
 
 @media (max-width: 899px) {
-  .house-map { height: 34vh; min-height: 12rem; }
+  .house-map { height: 32dvh; min-height: 8rem; }
 }

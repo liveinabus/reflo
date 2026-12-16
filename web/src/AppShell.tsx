@@ -2,7 +2,7 @@ import { Alert, AppBar, Box, Button, CircularProgress, Container, CssBaseline, I
 import { createTheme, ThemeProvider } from '@mui/material/styles';
 import PersonOutline from '@mui/icons-material/PersonOutlineOutlined';
 import { useMemo, useState } from 'react';
-import { Link, Navigate, NavLink, Route, Routes } from 'react-router-dom';
+import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { Account, type ThemePreference } from './Account';
 import { Admin } from './Admin';
 import { Houses } from './Houses';
@@ -53,7 +53,8 @@ function TopBar() {
 }
 
 export function AppShell() {
-  const { loading, error } = useSession();
+  const { loading, error, account } = useSession();
+  const activeHouses = useLocation().pathname === '/' && account?.workspaceAccess === 'active';
   const [preference, setPreference] = useState(readTheme);
   const systemDark = useMediaQuery('(prefers-color-scheme: dark)');
   const dark = preference === 'dark' || (preference === 'system' && systemDark);
@@ -75,19 +76,21 @@ export function AppShell() {
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline enableColorScheme />
-      <TopBar />
-      <Container component="main" maxWidth="lg" sx={{ py: { xs: 3, sm: 4 } }}>
-        {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-        {loading ? <CircularProgress aria-label="Loading account" /> : (
-          <Routes>
-            <Route path="/" element={<Houses key="active" />} />
-            <Route path="/archived" element={<Houses key="archived" archived />} />
-            <Route path="/account" element={<Account preference={preference} changeTheme={changeTheme} />} />
-            <Route path="/admin" element={<Admin />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        )}
-      </Container>
+      <Box sx={activeHouses ? { height: '100dvh', display: 'flex', flexDirection: 'column', overflow: 'hidden' } : undefined}>
+        <TopBar />
+        <Container component="main" maxWidth="lg" sx={{ py: { xs: 2, sm: 3 }, ...(activeHouses && { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }) }}>
+          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          {loading ? <CircularProgress aria-label="Loading account" /> : (
+            <Routes>
+              <Route path="/" element={<Houses key="active" />} />
+              <Route path="/archived" element={<Houses key="archived" archived />} />
+              <Route path="/account" element={<Account preference={preference} changeTheme={changeTheme} />} />
+              <Route path="/admin" element={<Admin />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          )}
+        </Container>
+      </Box>
     </ThemeProvider>
   );
 }
