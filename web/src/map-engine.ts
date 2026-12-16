@@ -1,22 +1,23 @@
 import { LngLatBounds, Map as LibreMap, Marker, NavigationControl, setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import type { House } from './api';
+import type { House, PinLocation } from './api';
 
 setWorkerUrl(workerUrl);
 
-export function createHousesMap(container: HTMLElement, records: House[], selectHouse: (id: string) => void, onError: () => void) {
+export function createHousesMap(container: HTMLElement, records: House[], selectHouse: (id: string) => void, onError: () => void, placePin: (point: PinLocation) => void) {
   const bounds = new LngLatBounds();
   for (const { longitude, latitude } of records) bounds.extend([longitude, latitude]);
 
   const map = new LibreMap({
     container,
     style: import.meta.env.VITE_REFLO_MAP_STYLE_URL?.trim() || 'https://tiles.openfreemap.org/styles/liberty',
-    bounds,
+    ...(bounds.isEmpty() ? { center: [5.1214, 52.0907] as [number, number], zoom: 12 } : { bounds }),
     fitBoundsOptions: { padding: 48, maxZoom: 15 },
     scrollZoom: false,
   });
   map.on('error', onError);
+  map.on('click', ({ lngLat }) => placePin({ longitude: lngLat.wrap().lng, latitude: lngLat.lat }));
   map.on('webglcontextlost', onError);
   map.addControl(new NavigationControl({ showCompass: false }));
 
@@ -35,7 +36,7 @@ export function createHousesMap(container: HTMLElement, records: House[], select
           const pin = document.createElement('button');
           pin.type = 'button';
           pin.className = 'house-pin';
-          pin.addEventListener('click', () => selectHouse(syncId));
+          pin.addEventListener('click', event => { event.stopPropagation(); selectHouse(syncId); });
           marker = new Marker({ element: pin }).setLngLat([longitude, latitude]).addTo(map);
           markers.set(syncId, marker);
         } else {

@@ -24,6 +24,9 @@ export type HouseEdit = Pick<House, 'name' | 'listingUrl' | 'notes' | 'revision'
   accessScore: number | null;
 };
 
+export type PinLocation = Pick<House, 'longitude' | 'latitude'>;
+export type HousePlacement = PinLocation & Pick<House, 'syncId'>;
+
 export type Tester = {
   id: string;
   username: string;
@@ -35,15 +38,15 @@ export type Tester = {
 const base = (import.meta.env.VITE_REFLO_API_URL || 'http://127.0.0.1:8787').replace(/\/+$/, '');
 
 export class ApiError extends Error {
-  constructor(public readonly status: number, message: string, public readonly server?: House) {
+  constructor(public readonly status: number, message: string, public readonly server?: House, public readonly code?: string) {
     super(message);
   }
 }
 
 export function createApi(token: string, onExpired: () => void) {
-  async function request<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  async function request<T>(path: string, body?: unknown, signal?: AbortSignal, method = body === undefined ? 'GET' : 'PATCH'): Promise<T> {
     const response = await fetch(base + path, {
-      method: body === undefined ? 'GET' : 'PATCH',
+      method,
       headers: body === undefined
         ? { Authorization: 'Bearer ' + token }
         : { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -53,7 +56,7 @@ export function createApi(token: string, onExpired: () => void) {
     const data = await response.json();
     if (!response.ok) {
       if (response.status === 401) onExpired();
-      throw new ApiError(response.status, data.error || 'Request failed.', data.server);
+      throw new ApiError(response.status, data.error || 'Request failed.', data.server, data.code);
     }
     return data as T;
   }
@@ -61,6 +64,8 @@ export function createApi(token: string, onExpired: () => void) {
   return {
     account: (signal?: AbortSignal) => request<Account>('/api/account', undefined, signal),
     houses: (signal?: AbortSignal) => request<House[]>('/api/houses', undefined, signal),
+    createHouse: (pin: HousePlacement, details: Omit<HouseEdit, 'revision'>) =>
+      request<House>('/api/houses', { ...pin, ...details }, undefined, 'POST'),
     saveHouse: (id: string, details: HouseEdit) =>
       request<House>(`/api/houses/${encodeURIComponent(id)}`, details),
     findTesters: (search: string, signal?: AbortSignal) =>

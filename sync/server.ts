@@ -74,9 +74,11 @@ if (process.env.REFLO_LOCAL_FIXTURES === '1') {
 
 class HttpError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  readonly code?: string;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -242,23 +244,23 @@ function parseUpload(value: unknown): Upload {
     listingUrl, notes, criteria: criteria as House['criteria'], revision, archived } };
 }
 
-function parseHouseDetails(body: Record<string, unknown>, house: House) {
+function parseHouseDetails(body: Record<string, unknown>, existingCriteria: House['criteria']) {
   const { name, listingUrl, notes, visitStatus, accessScore } = body;
   if (typeof name !== 'string' || !name.trim() || typeof notes !== 'string' ||
       (listingUrl !== null && typeof listingUrl !== 'string') ||
       (visitStatus !== null && !['shortlisted', 'to-visit', 'visited', 'ruled-out'].some(id => id === visitStatus)) ||
       (accessScore !== null && !isRevision(accessScore)) ||
       (typeof accessScore === 'number' && accessScore > 10)) {
-    throw new HttpError(400, 'Invalid house details');
+    throw new HttpError(400, 'Check the house name, visit status, and access-road score. Scores must be whole numbers from 0 to 10 or blank.', 'house_validation');
   }
   const link = listingUrl?.trim() || null;
   if (link) {
     const url = URL.parse(link);
     if (!url || !['http:', 'https:'].includes(url.protocol) || !url.hostname) {
-      throw new HttpError(400, 'Invalid listing URL');
+      throw new HttpError(400, 'Enter a full listing URL beginning with https:// or http://.', 'house_validation');
     }
   }
-  const criteria: House['criteria'] = { ...house.criteria, accessScore: accessScore as number | null };
+  const criteria: House['criteria'] = { ...existingCriteria, accessScore: accessScore as number | null };
   if (typeof visitStatus === 'string') criteria.visitStatus = visitStatus;
   else delete criteria.visitStatus;
   return { name: name.trim(), listingUrl: link, notes, criteria };
@@ -394,15 +396,31 @@ createServer(async (request, response) => {
       json(response, 200, rows.map(({ document }) => withArchiveDefault(document)));
       return;
     }
-    if (request.method === 'POST' && request.url === '/api/house-uploads') {
-      const result = await upload(workspaceId, session.accountId, parseUpload(await readJson(request)));
+    const creating = request.url === '/api/houses';
+    if (request.method === 'POST' && (creating || request.url === '/api/house-uploads')) {
+      const body = await readJson(request);
+      let change: Upload;
+      if (creating) {
+        if (!isObject(body) || !isId(body.syncId) || !inRange(body.longitude, -180, 180) ||
+            !inRange(body.latitude, -90, 90)) throw new HttpError(400, 'Choose a valid point on the map and try again.', 'house_validation');
+        change = {
+          operationId: body.syncId,
+          house: {
+            syncId: body.syncId, listId: 'houses', longitude: body.longitude, latitude: body.latitude,
+            archived: false, revision: 0, ...parseHouseDetails(body, {}),
+          },
+        };
+      } else {
+        change = parseUpload(body);
+      }
+      const result = await upload(workspaceId, session.accountId, change);
       if ('server' in result) {
         json(response, 409, { server: result.server });
       } else if (result.committed && dropResponse) {
         dropResponse = false;
         response.destroy();
       } else {
-        json(response, 200, { revision: result.revision });
+        json(response, 200, creating ? { ...change.house, revision: result.revision } : { revision: result.revision });
       }
       return;
     }
@@ -418,7 +436,7 @@ createServer(async (request, response) => {
         const house = await getHouse(client, workspaceId, houseRoute[1]);
         if (!house) throw new HttpError(404, 'House not found');
         if (house.revision !== revision) return { server: house } as const;
-        const fields = houseRoute[2] ? { notes } : parseHouseDetails(body, house);
+        const fields = houseRoute[2] ? { notes } : parseHouseDetails(body, house.criteria);
         const saved = { ...house, ...fields, revision: revision + 1 };
         await client.query('UPDATE workspace_houses SET document = $3 WHERE workspace_id = $1 AND id = $2',
           [workspaceId, house.syncId, JSON.stringify(saved)]);
@@ -430,7 +448,7 @@ createServer(async (request, response) => {
     }
     throw new HttpError(404, 'Not found');
   } catch (error) {
-    if (error instanceof HttpError) json(response, error.status, { error: error.message });
+    if (error instanceof HttpError) json(response, error.status, { error: error.message, code: error.code });
     else {
       console.error(error);
       json(response, 500, { error: 'Local sync failed' });
