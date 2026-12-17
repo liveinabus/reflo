@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { canReachSync, countHouseConflicts, syncHouses, SyncSessionError, syncUrl, TransientSyncError } from './houseSync';
+import { canReachSync, countHouseConflicts, syncHouses, SyncSessionError, SyncWorkspaceError, syncUrl, TransientSyncError } from './houseSync';
 import { listLocationItems, openLocationDatabase, saveLocationItem, type LocationItem, type LocationItemDetails } from './locationItems';
 import { withLocationAccess } from './locationAccess';
 import { housesList } from './locationLists';
@@ -36,7 +36,8 @@ export function HouseWorkspaceProvider({ children }: { children: ReactNode }) {
 }
 
 function HouseWorkspace({ children, name }: { children: ReactNode; name: string }) {
-  const { token, expire } = useLocalSession();
+  const { token, getToken, ownsSession } = useLocalSession();
+  const connected = Boolean(token);
   const [project, setProject] = useState<HouseProject>();
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -60,13 +61,23 @@ function HouseWorkspace({ children, name }: { children: ReactNode; name: string 
 
   useEffect(() => {
     const url = syncUrl;
-    if (!url || !db || !token) return;
+    if (!url || !db || !connected) return;
     let mounted = true;
+    const canContinue = () => mounted && ownsSession(name);
     const scheduler = createSyncCoordinator(async () => {
       setSyncing(true);
       setSyncMessage('');
       try {
-        await syncHouses(db, url, token, () => mounted);
+        const bearer = await getToken(name);
+        if (!bearer || !canContinue()) return false;
+        try {
+          await syncHouses(db, url, bearer, canContinue);
+        } catch (error) {
+          if (!(error instanceof SyncSessionError) || !canContinue()) throw error;
+          const renewed = await getToken(name, bearer);
+          if (!renewed || !canContinue()) return false;
+          await syncHouses(db, url, renewed, canContinue);
+        }
         await withLocationAccess(db, async () => {
           const items = await listLocationItems(db, housesList.id);
           const count = await countHouseConflicts(db);
@@ -77,14 +88,12 @@ function HouseWorkspace({ children, name }: { children: ReactNode; name: string 
         });
         return false;
       } catch (error) {
-        if (error instanceof SyncSessionError) {
-          if (mounted) expire(token);
-          return false;
-        }
         const count = await withLocationAccess(db, () => countHouseConflicts(db)).catch(() => undefined);
         if (mounted) {
           if (count !== undefined) setConflicts(count);
-          setSyncMessage('Sync failed. Saved edits are still on this device. Try Sync now again.');
+          setSyncMessage(error instanceof SyncWorkspaceError
+            ? 'Workspace access denied. Saved edits are still on this device.'
+            : 'Sync failed. Saved edits are still on this device. Try Sync now again.');
         }
         return error instanceof TransientSyncError;
       } finally {
@@ -101,7 +110,7 @@ function HouseWorkspace({ children, name }: { children: ReactNode; name: string 
       scheduler.setActive(false);
       coordinator.current = null;
     };
-  }, [db, expire, token]);
+  }, [connected, db, getToken, name, ownsSession]);
 
   function retry() {
     setLoadFailed(false);
