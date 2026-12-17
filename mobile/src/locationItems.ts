@@ -106,7 +106,10 @@ export async function saveLocationItem(
   details: LocationItemDetails,
   base?: Pick<LocationItem, 'id' | 'revision'>,
   archived?: boolean,
+  movePin = false,
 ): Promise<LocationItem> {
+  if (movePin && (!base || !Number.isFinite(coordinates.longitude) || Math.abs(coordinates.longitude) > 180 ||
+      !Number.isFinite(coordinates.latitude) || Math.abs(coordinates.latitude) > 90)) throw new Error('Invalid pin location');
   const { name, listingUrl, notes, criteria } = details;
   const values = JSON.stringify(criteria);
   if (!base) {
@@ -121,14 +124,16 @@ export async function saveLocationItem(
 
   // An editor can outlive a pull. Keep its original base after a server update,
   // while letting acknowledgements of our own uploads advance its base.
-  const result = await db.getFirstAsync<{ revision: number; archived: number }>(
+  const result = await db.getFirstAsync<{ revision: number; archived: number } & Coordinates>(
     `UPDATE location_items SET name = ?, listingUrl = ?, notes = ?, criterionValues = ?,
-     archived = coalesce(?, archived),
+     archived = coalesce(?, archived), longitude = coalesce(?, longitude), latitude = coalesce(?, latitude),
      revision = CASE WHEN lastPullRevision > ? THEN min(revision, ?) ELSE revision END,
-     pendingId = lower(hex(randomblob(16))) WHERE listId = ? AND id = ? RETURNING revision, archived`,
+     pendingId = lower(hex(randomblob(16))) WHERE listId = ? AND id = ? AND (? = 0 OR archived = 0)
+     RETURNING revision, archived, longitude, latitude`,
     name, listingUrl, notes, values, archived === undefined ? null : Number(archived),
-    base.revision, base.revision, list.id, base.id,
+    movePin ? coordinates.longitude : null, movePin ? coordinates.latitude : null,
+    base.revision, base.revision, list.id, base.id, Number(movePin),
   );
   if (!result) throw new Error('Location item not found in this list');
-  return { id: base.id, revision: result.revision, archived: result.archived === 1, listId: list.id, ...coordinates, ...details };
+  return { id: base.id, revision: result.revision, archived: result.archived === 1, listId: list.id, longitude: result.longitude, latitude: result.latitude, name, listingUrl, notes, criteria };
 }

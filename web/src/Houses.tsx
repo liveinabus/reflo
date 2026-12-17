@@ -54,9 +54,43 @@ function HouseDetails({ house, placement, api, close, onSaved }: {
   const [revision, setRevision] = useState(house?.revision ?? 0);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
+  const [moving, setMoving] = useState(false);
+  const [proposed, setProposed] = useState<PinLocation>();
+  const moveMarker = useMemo(() => house ? [{ ...house, ...proposed }] : [], [house, proposed]);
   const pending = useRef(false);
   const submittedCreate = useRef<Omit<HouseEdit, 'revision'>>(undefined);
   const [retryingCreate, setRetryingCreate] = useState(false);
+
+  function cancelMove() {
+    setProposed(undefined);
+    setMoving(false);
+    setMessage('');
+  }
+
+  async function confirmMove() {
+    if (!house || !proposed || pending.current) return;
+    pending.current = true;
+    setSaving(true);
+    setMessage('');
+    try {
+      const updated = await api.moveHouse(house.syncId, proposed, revision);
+      setRevision(updated.revision);
+      onSaved(updated);
+      cancelMove();
+      setMessage('Pin moved.');
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409 && error.server) {
+        setServer(error.server);
+        setMoving(false);
+        setMessage('This house changed on the server. Your draft is still here.');
+      } else {
+        setMessage(error instanceof ApiError ? error.message : 'Could not move the pin. Try again.');
+      }
+    } finally {
+      pending.current = false;
+      setSaving(false);
+    }
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -106,12 +140,38 @@ function HouseDetails({ house, placement, api, close, onSaved }: {
     }
   }
 
+  if (moving) {
+    return (
+      <Dialog open onClose={saving ? undefined : cancelMove} aria-labelledby="move-pin-title" fullWidth maxWidth="sm">
+        <DialogTitle id="move-pin-title">Move pin</DialogTitle>
+        <DialogContent>
+          <Stack spacing={1}>
+            <HousesMap houses={moveMarker} selection={null} placing={!saving} select={() => {}} place={setProposed} />
+            <Typography role="status">{proposed
+              ? `Proposed position · ${proposed.latitude.toFixed(5)}, ${proposed.longitude.toFixed(5)}`
+              : 'Click the map to choose a new position.'}</Typography>
+            {message && <Alert severity="error">{message}</Alert>}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={cancelMove} disabled={saving}>Cancel move</Button>
+          <Button variant="contained" onClick={confirmMove} disabled={!proposed || saving}>Confirm move</Button>
+        </DialogActions>
+      </Dialog>
+    );
+  }
+
   return (
     <Dialog open onClose={saving ? undefined : close} aria-labelledby="house-details-title" fullWidth maxWidth="sm">
       <DialogTitle id="house-details-title">{house?.name ?? 'New house'}</DialogTitle>
       <form onSubmit={save}>
         <DialogContent>
           <Stack spacing={2}>
+            {house && !house.archived && <Button sx={{ alignSelf: 'flex-start' }}
+              disabled={saving || Boolean(server)} onClick={() => { setMessage(''); setMoving(true); }}>Move pin</Button>}
+            {proposed && server && <Typography>
+              Proposed position · {proposed.latitude.toFixed(5)}, {proposed.longitude.toFixed(5)}
+            </Typography>}
             {placement && <Typography variant="body2">{placement.latitude.toFixed(5)}, {placement.longitude.toFixed(5)}</Typography>}
             <TextField disabled={saving || retryingCreate} label="House name" value={name} onChange={event => setName(event.target.value)} />
             <TextField disabled={saving || retryingCreate} label="Listing URL (optional)" value={listingUrl} onChange={event => setListingUrl(event.target.value)} />
@@ -128,6 +188,7 @@ function HouseDetails({ house, placement, api, close, onSaved }: {
               <Paper component="section" variant="outlined" aria-labelledby="server-version-title" sx={{ p: 2, overflowWrap: 'anywhere' }}>
                 <Typography id="server-version-title" component="h3" variant="subtitle1">Server version</Typography>
                 <Typography>House name: {server.name}</Typography>
+                <Typography>Pin location: {server.latitude.toFixed(5)}, {server.longitude.toFixed(5)}</Typography>
                 <Typography>Listing URL: {server.listingUrl ?? 'None'}</Typography>
                 <Typography>Visit status: {houseVisitStatus(server)?.label ?? 'Unset'}</Typography>
                 <Typography>Access road: {server.criteria.accessScore ?? 'Unknown'}</Typography>

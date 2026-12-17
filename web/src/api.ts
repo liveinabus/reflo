@@ -66,6 +66,8 @@ export function createApi(token: string, onExpired: () => void) {
     houses: (signal?: AbortSignal) => request<House[]>('/api/houses', undefined, signal),
     createHouse: (pin: HousePlacement, details: Omit<HouseEdit, 'revision'>) =>
       request<House>('/api/houses', { ...pin, ...details }, undefined, 'POST'),
+    moveHouse: (id: string, point: PinLocation, revision: number) =>
+      request<House>(`/api/houses/${encodeURIComponent(id)}/position`, { ...point, revision }),
     saveHouse: (id: string, details: HouseEdit) =>
       request<House>(`/api/houses/${encodeURIComponent(id)}`, details),
     findTesters: (search: string, signal?: AbortSignal) =>
