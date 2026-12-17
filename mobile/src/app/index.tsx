@@ -13,13 +13,7 @@ import { syncUrl } from '../houseSync';
 import { useHouseWorkspace, type HouseProject } from '../HouseWorkspace';
 import { HeaderIcon } from '../HeaderIcon';
 
-const mapStyleUrl = process.env.EXPO_PUBLIC_MAP_STYLE_URL?.trim()
-  || 'https://tiles.openfreemap.org/styles/liberty';
-const emptyMapStyle = {
-  version: 8 as const,
-  sources: {},
-  layers: [{ id: 'background', type: 'background' as const, paint: { 'background-color': '#dce5dc' } }],
-};
+import { emptyMapStyle, mapStyleUrl } from '../mapStyle';
 const defaultCenter: LngLat = [5.1214, 52.0907];
 
 type Editor = { coordinate: LngLat; item?: LocationItem };
@@ -87,6 +81,14 @@ function Reflo({ items }: Pick<HouseProject, 'items'>) {
     const [longitude, latitude] = editor.coordinate;
     await saveHouse({ longitude, latitude }, details, editor.item, archived);
     setEditor(null);
+  }
+
+  async function movePin({ longitude, latitude }: Pick<LocationItem, 'longitude' | 'latitude'>) {
+    if (!editor?.item) return;
+    const { name, listingUrl, notes, criteria } = editor.item;
+    const updated = await saveHouse({ longitude, latitude }, { name, listingUrl, notes, criteria }, editor.item, undefined, true);
+    setEditor({ coordinate: [updated.longitude, updated.latitude], item: updated });
+    centerItem(updated);
   }
 
   async function findMyLocation() {
@@ -344,7 +346,7 @@ function Reflo({ items }: Pick<HouseProject, 'items'>) {
           </SafeAreaView>
         </Modal>
       ) : null}
-      {editor ? <LocationItemEditor list={list} item={editor.item} onClose={() => setEditor(null)} onSave={save} /> : null}
+      {editor ? <LocationItemEditor list={list} item={editor.item} onClose={() => setEditor(null)} onSave={save} onMove={movePin} /> : null}
     </>
   );
 }

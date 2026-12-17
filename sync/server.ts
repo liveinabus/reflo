@@ -424,19 +424,25 @@ createServer(async (request, response) => {
       }
       return;
     }
-    const houseRoute = request.url?.match(/^\/api\/houses\/([a-f0-9]{32})(\/note)?$/);
+    const houseRoute = request.url?.match(/^\/api\/houses\/([a-f0-9]{32})(\/(?:note|position))?$/);
     if (request.method === 'PATCH' && houseRoute) {
       const body = await readJson(request);
-      if (!isObject(body) || typeof body.notes !== 'string' || !isRevision(body.revision)) {
+      if (!isObject(body) || !isRevision(body.revision)) {
         throw new HttpError(400, 'Invalid note edit');
       }
-      const { notes, revision } = body;
+      const { notes, revision, longitude, latitude } = body;
+      const moving = houseRoute[2] === '/position';
+      if (moving && (!inRange(longitude, -180, 180) || !inRange(latitude, -90, 90))) {
+        throw new HttpError(400, 'Invalid pin location');
+      }
+      if (!moving && typeof notes !== 'string') throw new HttpError(400, 'Invalid note edit');
       const result = await withWrite(async (client) => {
         await requireActive(client, session.accountId);
         const house = await getHouse(client, workspaceId, houseRoute[1]);
         if (!house) throw new HttpError(404, 'House not found');
         if (house.revision !== revision) return { server: house } as const;
-        const fields = houseRoute[2] ? { notes } : parseHouseDetails(body, house.criteria);
+        if (moving && house.archived) throw new HttpError(400, 'Restore the house before moving its pin');
+        const fields = moving ? { longitude, latitude } : houseRoute[2] ? { notes } : parseHouseDetails(body, house.criteria);
         const saved = { ...house, ...fields, revision: revision + 1 };
         await client.query('UPDATE workspace_houses SET document = $3 WHERE workspace_id = $1 AND id = $2',
           [workspaceId, house.syncId, JSON.stringify(saved)]);
