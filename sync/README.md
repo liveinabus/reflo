@@ -65,15 +65,16 @@ adb reverse tcp:8080 tcp:8080
 npx.cmd expo run:android --variant release --no-bundler
 ```
 
-Use a checkout without a generated `android` directory so Expo generates the test package and its `reflo-sync-test://oidc` sign-in callback. The release variant embeds the JavaScript bundle for offline restarts. On Android, open **Sync → Sign in** and use the same test account as in the browser. The signed-in workspace uses its own database. An expired session keeps that account’s houses available offline and pauses sync until sign-in. **Sign out** returns to the device-only database. Access tokens expire after two minutes in the test realm, and the proof asks for a fresh sign-in at expiry.
+Use a checkout without a generated `android` directory so Expo generates the test package and its `reflo-sync-test://oidc` sign-in callback. The release variant embeds the JavaScript bundle for offline restarts. On Android, open **Sync → Sign in** and use the same test account as in the browser. The signed-in workspace uses its own database. Web and foreground Android renew two-minute access tokens through the existing Keycloak session. If the provider session ends, Android keeps that account’s houses and pending edits available offline and pauses sync until the same account signs back in. **Sign out** returns to the device-only database.
 
 ## Repeat the checks
 
 1. Sign in as Alice on Android and in the browser. Save two synthetic houses on Android and refresh the browser. Edit a note in the browser, then reopen Android or use **Sync now** to see it there.
 2. Open a second browser profile and sign in as Bob. Confirm Alice’s houses are absent. An unauthenticated GET to `/api/houses` returns 401. With Bob’s token, a PATCH to an Alice-only house ID returns 404. Submitting Alice’s revision-based operation as Bob returns a conflict with no server snapshot.
-3. Force-stop Reflo, remove the API mapping with `adb reverse --remove tcp:8787`, and relaunch. Save a local edit under Alice. Leave the app disconnected until Alice’s two-minute access token expires. Force-stop and reopen, confirm the local note is still present, and restore the API mapping. Sign in as Bob and confirm the edit stays out of Bob’s workspace. Sign out and sign back in as Alice. Confirm her pending note reaches the browser once. Sign out to return to the device-only houses.
-4. To repeat the lost-response scenario, save an offline edit. Set `$env:REFLO_DROP_FIRST_UPLOAD_RESPONSE = '1'` and run `docker compose -p reflo-i28 up -d --force-recreate api` before restoring the API mapping. With a valid session, the upload commits and loses its response. Verify the browser shows one revision increment after retry. Clear the variable and recreate the API again.
-5. To repeat conflict isolation, disconnect Android again. Edit the same Alice house on both surfaces and another Alice house only on Android. Reconnect. Verify each surface retains its version of the conflicted house and the unrelated edit reaches the browser.
+3. Leave the browser open and Android in the foreground for at least six minutes. Confirm both stay signed in. Background Android for more than two minutes, then reopen it and confirm sync resumes.
+4. Force-stop Reflo and remove both loopback mappings with `adb reverse --remove tcp:8787` and `adb reverse --remove tcp:8080`. Relaunch, save a local edit under Alice, and wait more than two minutes. Force-stop and reopen. Confirm Alice’s local edit is still present. Restore both mappings and confirm the pending edit reaches the browser automatically.
+5. To repeat the lost-response scenario, save an offline edit. Set `$env:REFLO_DROP_FIRST_UPLOAD_RESPONSE = '1'` and run `docker compose -p reflo-i28 up -d --force-recreate api` before restoring the API mapping. With a valid session, the upload commits and loses its response. Verify the browser shows one revision increment after retry. Clear the variable and recreate the API again.
+6. To repeat conflict isolation, disconnect Android again. Edit the same Alice house on both surfaces and another Alice house only on Android. Reconnect. Verify each surface retains its version of the conflicted house and the unrelated edit reaches the browser.
 
 Run the sync regression checks with `node --test tests/*.test.mjs` from `mobile` using Node 24 or newer.
 
@@ -81,7 +82,7 @@ Run the sync regression checks with `node --test tests/*.test.mjs` from `mobile`
 
 1. Search for a newly registered, unverified tester in Workspace admin. Grant is disabled there and the API refuses a direct grant. After verification, find the account again and grant its private workspace.
 2. Sign in on Android and save a synthetic house. In the operator profile, choose **Revoke access**. The tester's next sync and web requests receive HTTP 403 even while their token is valid. Android retains its local workspace records and queued edits.
-3. Edit the house on Android while revoked. Restore access in the operator profile, then choose **Sign in** on Android under the original account if sync was paused. Refresh the tester browser and verify the original house contains the edit once. A second tester remains in a separate workspace.
+3. Edit the house on Android while revoked. Restore access in the operator profile, then use **Sync now** on Android under the original account. Refresh the tester browser and verify the original house contains the edit once. A second tester remains in a separate workspace.
 4. Access changes are recorded with their timestamp, issuer, tester subject and operator subject in PostgreSQL's `workspace_access_changes` table. Repeating an already applied grant or revocation leaves the workspace and change history intact.
 
 ## Check archive and restore

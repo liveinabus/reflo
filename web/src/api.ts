@@ -43,19 +43,22 @@ export class ApiError extends Error {
   }
 }
 
-export function createApi(token: string, onExpired: () => void) {
+export function createApi(getToken: (rejected?: string) => Promise<string>) {
   async function request<T>(path: string, body?: unknown, signal?: AbortSignal, method = body === undefined ? 'GET' : 'PATCH'): Promise<T> {
-    const response = await fetch(base + path, {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const send = (token: string) => fetch(base + path, {
       method,
       headers: body === undefined
         ? { Authorization: 'Bearer ' + token }
         : { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: payload,
       signal,
     });
+    const token = await getToken();
+    let response = await send(token);
+    if (response.status === 401) response = await send(await getToken(token));
     const data = await response.json();
     if (!response.ok) {
-      if (response.status === 401) onExpired();
       throw new ApiError(response.status, data.error || 'Request failed.', data.server, data.code);
     }
     return data as T;

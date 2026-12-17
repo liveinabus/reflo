@@ -11,6 +11,7 @@ export const syncUrl = configuredUrl && /^http:\/\/127\.0\.0\.1:\d+$/.test(confi
 
 export class TransientSyncError extends Error {}
 export class SyncSessionError extends Error {}
+export class SyncWorkspaceError extends Error {}
 
 async function request<T>(
   url: string,
@@ -36,7 +37,8 @@ async function request<T>(
     if (response.status >= 500 || response.status === 408 || response.status === 429) {
       throw new TransientSyncError('Server temporarily unavailable');
     }
-    if (response.status === 401 || response.status === 403) throw new SyncSessionError('Sign in required');
+    if (response.status === 401) throw new SyncSessionError('Sign in required');
+    if (response.status === 403) throw new SyncWorkspaceError('Workspace access denied');
     return consume(response);
   }
   try {
